@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#ffc9dd">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="擺攤記帳">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <title>risuchill 擺攤記帳</title>
+</head>
+<body>
+  <div class="app">
+    <header id="header"></header>
+    <nav id="nav"></nav>
+    <main id="main"></main>
+    <footer class="foot"><span class="lace" aria-hidden="true"></span>資料保存在這台裝置，記得每天備份。</footer>
+  </div>
+  <noscript>需要開啟 JavaScript 才能使用。</noscript>
+  <!-- 純邏輯（Node 也可測試） -->
+  <script src="pricing.js"></script>
+  <script src="inventory.js"></script>
+  <script src="data.js"></script>
+  <!-- 畫面 -->
+  <script src="js/util.js"></script>
+  <script src="js/sell.js"></script>
+  <script src="js/summary.js"></script>
+  <script src="js/products.js"></script>
+  <script src="js/sessions.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
