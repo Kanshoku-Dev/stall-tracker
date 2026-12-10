@@ -2,7 +2,7 @@
  * sw.js — 離線快取（cache-first）
  * 更新程式時請把 CACHE 版本號加 1，舊快取會在 activate 時刪除。
  */
-const CACHE = 'stall-tracker-v3';
+const CACHE = 'stall-tracker-v4';
 const ASSETS = [
   './',
   './index.html',

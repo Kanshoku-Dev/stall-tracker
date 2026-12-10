@@ -43,7 +43,14 @@ function render() {
   document.getElementById('main').innerHTML = RENDERERS[S.view]();
   const next = document.querySelector('.order-scroll');
   if (next) next.scrollTop = keep;
+  document.body.classList.toggle('has-order', !!document.querySelector('.order'));
+  updateOrderOverflow();
 }
+
+document.addEventListener('scroll', function (ev) {
+  if (ev.target.classList && ev.target.classList.contains('order-scroll')) updateOrderOverflow();
+}, true);
+window.addEventListener('resize', updateOrderOverflow);
 
 ACTIONS.go = function (el) {
   S.view = el.dataset.view;

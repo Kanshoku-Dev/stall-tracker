@@ -203,72 +203,140 @@ function stepper(act, id, value, label) {
     '<button class="step" data-act="' + act + '-plus" data-id="' + esc(id) + '" aria-label="增加 ' + esc(label) + '">' + ICONS.plus + '</button></div>';
 }
 
+/** 算式一行：最終金額（f.total）用大字強調。f 來自 Pricing.productFormula / setFormula。 */
+function formulaLine(f) {
+  return '<p class="formula"><span class="f-lead">' + esc(f.lead) + '</span><b class="f-total">' + f.total + '</b></p>';
+}
+
+/** 款式／贈品的一格：名稱 + −/＋ */
+function qtyChip(act, id, qty, name, extraClass, tag) {
+  return '<div class="qchip ' + (extraClass || '') + '">' +
+    '<span class="qchip-name">' + (tag ? '<span class="free-tag">' + esc(tag) + '</span>' : '') + '<span>' + esc(name) + '</span></span>' +
+    stepper(act, id, qty, name) + '</div>';
+}
+
+/** 「要送什麼」清單：滿額贈（依應送數量）＋ 無料贈品 */
+function giveItems(t, allowed) {
+  const items = [];
+  const gp = giftProduct();
+  if (gp && allowed > 0) items.push({ name: gp.short || gp.name, qty: allowed, note: '滿額贈' });
+  t.rows.forEach(function (row) {
+    if (row.product.kind !== 'freebie') return;
+    row.product.styles.forEach(function (s) {
+      if (S.cart.styles[s.id]) items.push({ name: s.name, qty: S.cart.styles[s.id], note: '' });
+    });
+  });
+  return items;
+}
+
+function giveText(items) {
+  return items.map(function (i) { return i.name + ' ×' + i.qty + (i.note ? '（' + i.note + '）' : ''); }).join('・');
+}
+
 function renderOrder(ctx) {
   const t = cartTotals();
   const allowed = giftAllowed(t.total);
   const chosen = giftChosen();
   const count = cartCount();
   const lastOrder = eventOrders(currentEvent()).slice(-1)[0];
+  const gp = giftProduct();
+  const cfg = S.data.settings.freeGift;
 
-  const groups = t.rows.map(function (row) {
+  /* ---- 買了什麼 ---- */
+  const groups = t.rows.filter(function (row) { return row.product.kind !== 'freebie'; }).map(function (row) {
     const p = row.product;
-    const r = row.result;
-    const lines = p.styles.filter(function (s) { return S.cart.styles[s.id]; }).map(function (s) {
-      return '<div class="order-row"><span class="order-name">' + esc(s.name) + '</span>' + stepper('style', s.id, S.cart.styles[s.id], s.name) + '</div>';
+    const chips = p.styles.filter(function (s) { return S.cart.styles[s.id]; }).map(function (s) {
+      return qtyChip('style', s.id, S.cart.styles[s.id], s.name);
     }).join('');
-    const price = r.discount
-      ? '<div class="order-sub"><span>原價 ' + money(r.subtotal) + ' → <b>' + money(r.total) + '</b></span><span class="minus">組合優惠 −' + money(r.discount) + '</span></div>' +
-        '<div class="bundle-detail">' + esc(r.detail) + '</div>'
-      : '<div class="order-sub"><span>' + (p.kind === 'freebie' ? '無料' : r.quantity + ' ' + esc(p.unit || '個') + ' × ' + money(p.price)) + '</span><b>' + money(r.total) + '</b></div>';
-    return '<div class="order-group"><h3>' + esc(p.short || p.name) + '</h3>' + lines + price + '</div>';
+    return '<div class="order-group">' + formulaLine(Pricing.productFormula(p, row.result)) +
+      '<div class="qchips">' + chips + '</div></div>';
   }).join('');
 
-  const setGroup = t.setRows.length
-    ? '<div class="order-group"><h3>徽章8入組</h3>' + t.setRows.map(function (row) {
-      return '<div class="order-row"><span class="order-name">' + esc(row.set.name) + '<small>' + esc(summarizeNames(setStyleNames(row.set))) + '</small></span>' +
-        stepper('set', row.set.id, row.qty, row.set.name) + '</div>';
-    }).join('') + '<div class="order-sub"><span>固定價 ' + money(t.setRows[0].unitPrice) + '／組・不參與任選優惠</span><b>' + money(sum(t.setRows, function (r) { return r.total; })) + '</b></div></div>'
-    : '';
+  const setGroup = t.setRows.map(function (row) {
+    return '<div class="order-group set-group">' +
+      '<div class="set-line">' + formulaLine(Pricing.setFormula(row)) + stepper('set', row.set.id, row.qty, row.set.name) + '</div>' +
+      '<p class="set-note">徽章8入組（' + esc(summarizeNames(setStyleNames(row.set))) + '）・固定價・不參與任選優惠</p></div>';
+  }).join('');
 
-  let giftBox = '';
-  const gp = giftProduct();
+  /* ---- 要送什麼 ---- */
+  const items = giveItems(t, allowed);
+  const freebieChips = t.rows.filter(function (row) { return row.product.kind === 'freebie'; }).map(function (row) {
+    return row.product.styles.filter(function (s) { return S.cart.styles[s.id]; }).map(function (s) {
+      return qtyChip('style', s.id, S.cart.styles[s.id], s.name, 'give-chip stack', '無料');
+    }).join('');
+  }).join('');
+  const giftChips = Object.keys(S.cart.gifts).map(function (id) {
+    return qtyChip('gift', id, S.cart.gifts[id], styleLabel(id), 'give-chip', '贈');
+  }).join('');
+  const giftName = gp ? esc(gp.short || gp.name) : '';
+
+  let giveBox = '';
   if (gp && (allowed > 0 || chosen > 0)) {
-    giftBox = '<div class="gift-box">' +
-      '<div class="gift-head"><div class="heart-tag small">' + ICONS.heart + '<span>滿額贈</span></div>' +
-      '<div><b>可選贈品 ' + allowed + ' 個</b><small>（已選 ' + chosen + '・' + esc(gp.short || gp.name) + ' 任選）</small></div></div>' +
+    const done = chosen >= allowed;
+    giveBox = '<div class="give-box">' +
+      '<div class="give-head"><div class="give-heart">' + ICONS.heart + '<b>' + allowed + '</b></div>' +
+      '<div class="give-title">要送 <b>' + allowed + '</b> 個' + giftName + '<small>滿 ' + money(cfg.threshold) + ' 送 1 個・客人任選款式</small></div>' +
+      '<span class="give-count ' + (done ? 'done' : '') + '">已選 ' + chosen + '/' + allowed + '</span></div>' +
+      '<p class="give-list"><span>要送：</span>' + esc(giveText(items)) + '</p>' +
       '<div class="gift-tiles">' + gp.styles.map(function (s) {
         const left = (ctx.rem[s.id] || 0) - (ctx.usage[s.id] || 0);
         const disabled = chosen >= allowed || left <= 0;
         const n = S.cart.gifts[s.id] || 0;
-        return '<button class="gift-tile ' + (n ? 'picked' : '') + '" style="--tile:' + esc(s.color) + '" data-act="gift" data-sid="' + esc(s.id) + '"' + (disabled ? ' disabled' : '') + '>' +
+        return '<button class="gift-tile ' + (n ? 'picked' : '') + '" style="--tile:' + esc(s.color) + '" data-act="gift" data-sid="' + esc(s.id) + '"' + (disabled ? ' disabled' : '') +
+          ' aria-label="贈品 ' + esc(s.name) + '">' +
           '<strong>' + esc(s.name) + '</strong><small>' + ((ctx.rem[s.id] || 0) <= 0 ? '售完' : '剩 ' + Math.max(0, left)) + '</small>' +
           (n ? '<b class="bubble">' + n + '</b>' : '') + '</button>';
       }).join('') + '</div>' +
-      Object.keys(S.cart.gifts).map(function (id) {
-        return '<div class="order-row gift-row"><span class="order-name"><span class="free-tag">贈</span>' + esc(styleLabel(id)) + '</span>' +
-          '<span class="free-price">NT$0</span>' + stepper('gift', id, S.cart.gifts[id], styleLabel(id)) + '</div>';
-      }).join('') + '</div>';
+      (giftChips || freebieChips ? '<div class="qchips">' + giftChips + freebieChips + '</div>' : '') +
+      '</div>';
+  } else if (items.length) {
+    giveBox = '<div class="give-box plain">' +
+      '<p class="give-list"><span>要送：</span>' + esc(giveText(items)) + '</p>' +
+      '<div class="qchips">' + freebieChips + '</div>' +
+      (gp ? '<p class="give-none">未達 ' + money(cfg.threshold) + '，不送' + giftName + '（再買 ' + money(Pricing.giftShortfall(t.total, cfg)) + ' 送 1 個）</p>' : '') +
+      '</div>';
+  } else if (gp && count) {
+    giveBox = '<p class="give-none">未達 ' + money(cfg.threshold) + '，不送' + giftName + '（再買 ' + money(Pricing.giftShortfall(t.total, cfg)) + ' 送 1 個）</p>';
   }
 
-  const empty = !groups && !setGroup;
-  return '<div class="order-bar">' +
-    '<button class="bar-sum" data-act="toggle-order" aria-expanded="' + (S.orderOpen ? 'true' : 'false') + '">' +
-    (S.orderOpen ? ICONS.down : ICONS.up) + '<span><b>' + count + '</b> 件 ｜ 應付 <b class="bar-total">' + money(t.total) + '</b></span>' +
-    (allowed ? '<span class="bar-gift">贈 ' + chosen + '/' + allowed + '</span>' : '') + '</button>' +
-    '<button class="btn primary bar-checkout" data-act="checkout"' + (count ? '' : ' disabled') + '>結帳</button></div>' +
+  const empty = !groups && !setGroup && !giveBox;
+  const body = empty
+    ? '<div class="order-empty">' + ICONS.flower + '<b>還沒有商品</b><span>點選款式磚塊，開始記錄這一筆。<br>買了什麼、要送什麼、要收多少，都會顯示在這裡。</span></div>'
+    : (groups || setGroup ? '<h3 class="sec-label">買了什麼</h3>' + groups + setGroup : '') +
+      (giveBox ? '<h3 class="sec-label give-label">要送什麼</h3>' + giveBox : '');
+
+  const bar = S.orderOpen
+    ? '<div class="order-bar open"><span class="bar-title">' + ICONS.flower + '此時此刻的訂單</span>' +
+      '<button class="btn bar-close" data-act="toggle-order" aria-expanded="true">' + ICONS.down + '收合</button></div>'
+    : '<div class="order-bar">' +
+      '<button class="bar-sum" data-act="toggle-order" aria-expanded="false">' + ICONS.up +
+      '<span><b>' + count + '</b> 件 ｜ 應付 <b class="bar-total">' + money(t.total) + '</b></span>' +
+      (allowed ? '<span class="bar-gift">送 ' + chosen + '/' + allowed + '</span>' : '') + '</button>' +
+      '<button class="btn primary bar-checkout" data-act="checkout"' + (count ? '' : ' disabled') + '>結帳</button></div>';
+
+  return bar +
     '<div class="order-body">' +
-    '<div class="order-scroll">' +
-    '<h2 class="pill">目前訂單</h2>' +
-    (empty && !giftBox ? '<p class="muted order-empty">點選左邊的款式磚塊，開始記錄這一筆。</p>' : groups + setGroup + giftBox) +
-    '</div>' +
+    '<h2 class="order-title">' + ICONS.flower + '<span>此時此刻的訂單</span><small>共 ' + count + ' 件</small></h2>' +
+    '<div class="order-scroll">' + body + '</div>' +
+    '<button class="scroll-hint" data-act="order-more"><span class="hint-more">' + ICONS.down + '下面還有，往下滑</span>' +
+    (items.length ? '<span class="hint-give">要送：' + esc(giveText(items)) + '</span>' : '') + '</button>' +
     '<div class="order-foot">' +
-    '<div class="totals"><div><span>小計</span><b>' + money(t.subtotal) + '</b></div>' +
-    '<div class="minus"><span>組合優惠</span><b>−' + money(t.discount) + '</b></div>' +
-    '<div class="grand"><span>應付合計</span><b>' + money(t.total) + '</b></div></div>' +
-    '<button class="btn primary big" data-act="checkout"' + (count ? '' : ' disabled') + '>結帳 ' + money(t.total) + '</button>' +
-    '<div class="order-actions"><button class="btn" data-act="clear-cart"' + (count ? '' : ' disabled') + '>清空訂單</button>' +
-    '<button class="btn" data-act="undo"' + (lastOrder ? '' : ' disabled') + '>' + ICONS.undo + ' 復原上一筆</button></div>' +
+    '<div class="totals"><div class="tot-small"><span>小計 ' + money(t.subtotal) + '</span>' +
+    (t.discount ? '<span class="minus">組合優惠 −' + money(t.discount) + '</span>' : '<span>沒有組合優惠</span>') + '</div>' +
+    '<div class="grand"><span class="grand-label">要收</span><b class="grand-num"><small>NT$</small>' + Math.round(t.total).toLocaleString('en-US') + '</b></div></div>' +
+    '<div class="foot-actions">' +
+    '<button class="btn" data-act="clear-cart"' + (count ? '' : ' disabled') + '>清空</button>' +
+    '<button class="btn" data-act="undo"' + (lastOrder ? '' : ' disabled') + '>' + ICONS.undo + '復原上一筆</button>' +
+    '<button class="btn primary foot-checkout" data-act="checkout"' + (count ? '' : ' disabled') + '>結帳</button></div>' +
     '</div></div>';
+}
+
+/** 訂單明細超出面板高度時，顯示「下面還有」提示（合計區永遠固定在下方）。 */
+function updateOrderOverflow() {
+  const sc = document.querySelector('.order-scroll');
+  const order = document.querySelector('.order');
+  if (!sc || !order) return;
+  order.classList.toggle('has-more', sc.scrollHeight - sc.clientHeight - sc.scrollTop > 8);
 }
 
 /* ---------- 動作 ---------- */
@@ -334,6 +402,11 @@ Object.assign(ACTIONS, {
   'gift-minus': function (el) {
     bump(S.cart.gifts, el.dataset.id, -1);
     render();
+  },
+
+  'order-more': function () {
+    const sc = document.querySelector('.order-scroll');
+    if (sc) sc.scrollBy({ top: sc.clientHeight * 0.8, behavior: 'smooth' });
   },
 
   'toggle-order': function () {

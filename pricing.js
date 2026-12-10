@@ -9,6 +9,7 @@
  *   一套消耗每款各 1 個。枚舉使用套數，其餘數量再走一般組合最佳化。
  * - 徽章組合（badge set）：固定價格、各自一行，不參與單顆的任選優惠，也不與單顆合併計算。
  * - 滿額贈：floor(應付總額 / 門檻)，應付總額包含徽章組合。
+ * - 算式文字（productFormula / setFormula）：只把上面算出的 parts 排成字串，不另外計價。
  */
 (function (root) {
   'use strict';
@@ -165,7 +166,70 @@
     return Math.floor(Math.max(0, Number(total) || 0) / threshold);
   }
 
-  const api = { priceProduct: priceProduct, priceSets: priceSets, priceOrder: priceOrder, giftCount: giftCount };
+  /* ---------- 算式文字（訂單面板「買了什麼」每行顯示用） ---------- */
+
+  /** 算式裡的量詞：單位是「個」就用「個」，其餘（張、份…）一律用「入」。 */
+  function formulaUnit(product) {
+    return (product && product.unit) === '個' ? '個' : '入';
+  }
+
+  /**
+   * 由 priceProduct 的結果（parts／quantity／total）產生算式，不重新計價。
+   * 例：轉印貼 ×9 = 8入120 + 1入20 = 140；隨身鏡 ×4 = 3個500 + 1個200 = 700；
+   *     小透扇 ×8 = 全款套組120 = 120；沒有組合優惠：轉印貼 ×2 = 2入40。
+   * @returns {head, terms, total, lead, text}；text = lead + total（lead 是最終金額之前的文字）
+   */
+  function productFormula(product, result) {
+    const word = formulaUnit(product);
+    const head = (product.short || product.name) + ' ×' + result.quantity;
+    // 排列順序：全款套組 → 大組合到小組合 → 單件
+    const rank = function (p) { return p.single ? 2 : (p.distinct ? 0 : 1); };
+    const parts = (result.parts || []).slice().sort(function (a, b) {
+      return rank(a) - rank(b) || b.qty - a.qty;
+    });
+    let terms;
+    let plain = false;               // 只有一項且本身就是最終金額 → 不重複寫「= 金額」
+    if (product.kind === 'freebie') {
+      terms = ['無料'];
+    } else if (!parts.length) {
+      terms = [result.quantity + word];
+      plain = true;
+    } else {
+      terms = parts.map(function (p) {
+        if (p.single) return p.times + word + (p.times * p.price);
+        return (p.distinct ? '全款套組' : p.qty + word) + p.price + (p.times > 1 ? '×' + p.times : '');
+      });
+      if (parts.length === 1 && !parts[0].distinct && !parts[0].single && parts[0].times === 1) {
+        terms = [parts[0].qty + word];
+        plain = true;
+      }
+    }
+    const lead = head + ' = ' + (plain ? terms[0] : terms.join(' + ') + ' = ');
+    if (plain) terms = [terms[0] + result.total];
+    return { head: head, terms: terms, total: result.total, lead: lead, text: lead + result.total };
+  }
+
+  /** 徽章組合一行的算式：組合名 ×數量 = 價格×數量 = 該行金額。row 來自 priceSets。 */
+  function setFormula(row) {
+    const head = row.set.name + ' ×' + row.qty;
+    const term = row.unitPrice + '×' + row.qty;
+    const lead = head + ' = ' + term + ' = ';
+    return { head: head, terms: [term], total: row.total, lead: lead, text: lead + row.total };
+  }
+
+  /** 距離下一個滿額贈還差多少（未啟用回傳 0）。 */
+  function giftShortfall(total, config) {
+    if (!config || !config.enabled) return 0;
+    const threshold = Number(config.threshold);
+    if (!(threshold > 0)) return 0;
+    const t = Math.max(0, Number(total) || 0);
+    return threshold - (t % threshold);
+  }
+
+  const api = {
+    priceProduct: priceProduct, priceSets: priceSets, priceOrder: priceOrder, giftCount: giftCount,
+    formulaUnit: formulaUnit, productFormula: productFormula, setFormula: setFormula, giftShortfall: giftShortfall
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.Pricing = api;
 })(typeof window !== 'undefined' ? window : null);
