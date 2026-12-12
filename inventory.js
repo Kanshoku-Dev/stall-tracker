@@ -96,6 +96,30 @@
   }
 
   /**
+   * 「全選（每款各 1）」：這些款式中還能再加入的（剩餘 − 訂單裡已選 ≥ 1）各加 1。
+   * 售完或訂單裡已拿滿庫存的款式跳過，所以不會超過庫存。不改動傳入的資料。
+   * @param styles [{id}]；remaining remainingMap 結果；usage cartUsage 結果
+   * @returns {add:[會加入的款式 id], skipped:[跳過的款式 id]}
+   */
+  function selectAllPlan(styles, remaining, usage) {
+    const add = [];
+    const skipped = [];
+    (styles || []).forEach(function (s) {
+      if (availableStyle(s.id, remaining || {}, usage) >= 1) add.push(s.id);
+      else skipped.push(s.id);
+    });
+    return { add: add, skipped: skipped };
+  }
+
+  /** 把 selectAllPlan 的結果套用到購物車（每款 +1）。回傳加入的款式 id。 */
+  function applySelectAll(cart, styles, remaining, sets) {
+    const plan = selectAllPlan(styles, remaining, cartUsage(cart, sets));
+    if (!cart.styles) cart.styles = {};
+    plan.add.forEach(function (id) { cart.styles[id] = (cart.styles[id] || 0) + 1; });
+    return plan;
+  }
+
+  /**
    * 徽章組合的可售狀態。
    * @param set {styleIds}
    * @param remaining remainingMap 結果
@@ -189,7 +213,7 @@
 
   const api = {
     itemUsage: itemUsage, usageByStyle: usageByStyle, remainingMap: remainingMap, cartUsage: cartUsage,
-    availableStyle: availableStyle, setStatus: setStatus, checkCart: checkCart, summarize: summarize
+    availableStyle: availableStyle, selectAllPlan: selectAllPlan, applySelectAll: applySelectAll, setStatus: setStatus, checkCart: checkCart, summarize: summarize
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.Inventory = api;

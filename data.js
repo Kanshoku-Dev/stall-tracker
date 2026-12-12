@@ -114,10 +114,43 @@
     return JSON.parse(JSON.stringify(x));
   }
 
+  /** stock 可以是數字（每款相同）或陣列（依款式順序）。 */
   function makeStyles(prefix, names, stock, group) {
     return names.map(function (name, i) {
-      return { id: prefix + '-' + (i + 1), name: name, group: group || '', stock: stock, color: COLORS[i % COLORS.length] };
+      return { id: prefix + '-' + (i + 1), name: name, group: group || '', stock: Array.isArray(stock) ? stock[i] : stock, color: COLORS[i % COLORS.length] };
     });
+  }
+
+  /**
+   * v6b：8 款隨身鏡的實際起始庫存（依角色順序：太陽果、雪人、鴉鴉、塗鴉嘰、章章、波萬、小寶、兔球球），合計 145。
+   * 既是新安裝的預設值，也是一次性強制修正（forceMirrorStock）要寫入的數字。
+   */
+  const MIRROR_STOCK = [19, 12, 18, 18, 19, 24, 17, 18];
+  const MIRROR_STOCK_MIGRATION = 'mirror-stock-force-2026-12';
+
+  /**
+   * v6c：隱藏的商品 id（送完為止、不追蹤的贈品）。
+   *  - 'acquaint'：認親小物／免費貼紙；'waffle'：波萬烤焦鬆餅。
+   *  - 只是「不顯示」：商品資料、場次庫存、過去的訂單都原樣保留，不做任何遷移寫入。
+   *  - 要恢復顯示：把 id 從這個陣列拿掉（全部恢復就改成 []）。
+   *  - 個別商品物件上有 hidden === true 也會被當成隱藏（目前畫面上沒有開關）。
+   */
+  const HIDDEN_PRODUCT_IDS = ['acquaint', 'waffle'];
+
+  /** 這個商品是不是被隱藏（不出現在銷售、商品、場次庫存設定、統計的庫存清單）。 */
+  function isHiddenProduct(p) {
+    return !!p && (p.hidden === true || HIDDEN_PRODUCT_IDS.indexOf(p.id) >= 0);
+  }
+
+  /** 沒有被隱藏的商品（順序不變；回傳新陣列，元素是同一個物件）。 */
+  function visibleProducts(data) {
+    return (data && Array.isArray(data.products) ? data.products : []).filter(function (p) { return !isHiddenProduct(p); });
+  }
+
+  /** 這個款式屬於被隱藏的商品嗎（款式不存在回傳 false）。 */
+  function isHiddenStyle(data, styleId) {
+    const f = findStyle(data, styleId);
+    return !!f && isHiddenProduct(f.product);
   }
 
   function numbered(label, n) {
@@ -131,13 +164,13 @@
     return a.concat(b);
   }
 
-  /** 預載商品（價格依海報；庫存為「每款平分」的假設，開賣前請在商品分頁調整）。 */
+  /** 預載商品（價格依海報；隨身鏡是實際數量，其他庫存為「每款平分」的假設，開賣前請在商品分頁調整）。 */
   function defaultProducts() {
     return [
       {
         id: 'mirror', name: '7cm 壓克力隨身鏡', short: '隨身鏡', price: 200, unit: '個', img: 'img/mirror.jpg', kind: 'normal',
         note: '附可拆同款壓克力小吊飾', rules: [{ qty: 2, price: 380, distinct: false }, { qty: 3, price: 500, distinct: false }],
-        styles: makeStyles('mirror', characterNames('隨身鏡'), 30)
+        styles: makeStyles('mirror', characterNames('隨身鏡'), MIRROR_STOCK)
       },
       {
         id: 'fan', name: '4.5cm 應援小透扇', short: '小透扇', price: 20, unit: '個', img: 'img/fan.jpg', kind: 'normal',
@@ -199,6 +232,7 @@
     const products = defaultProducts();
     return {
       version: 2,
+      migrations: [MIRROR_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
       products: products,
       badgeSets: defaultSets(),
       events: [{
@@ -472,6 +506,74 @@
 
   /* ---------- 遷移與驗證 ---------- */
 
+  /** 隨身鏡修正的對象：先用款式 id（mirror-1…8）找；找不到時在隨身鏡商品裡用角色名稱找。 */
+  function mirrorTargets(data) {
+    const products = Array.isArray(data.products) ? data.products : [];
+    const mirror = products.find(function (p) { return p && p.id === 'mirror'; });
+    const out = [];
+    const taken = new Set();
+    CHARACTERS.forEach(function (c, i) {
+      const id = 'mirror-' + (i + 1);
+      let style = null;
+      products.forEach(function (p) {
+        (Array.isArray(p.styles) ? p.styles : []).forEach(function (s) { if (!style && s && s.id === id) style = s; });
+      });
+      if (!style && mirror) {
+        style = (mirror.styles || []).find(function (s) {
+          return s && typeof s.name === 'string' && !taken.has(s.id) && s.name.trim().indexOf(c) === 0 && s.name.indexOf('隨身鏡') > 0;
+        }) || null;
+      }
+      if (style) {
+        taken.add(style.id);
+        out.push({ style: style, stock: MIRROR_STOCK[i] });
+      }
+    });
+    return out;
+  }
+
+  /**
+   * v6b 一次性「強制」修正：把 8 款隨身鏡的庫存設成 MIRROR_STOCK（不管之前有沒有改過）。
+   *  - 改兩個地方：款式的預設起始庫存（style.stock）、進行中場次的起始庫存（event.stock[id]）。
+   *  - 已結束的場次、其他商品、訂單、價格一律不動。
+   *  - 進行中場次如果已經賣出的數量比新數字多，起始庫存設為「已賣出數量」（剩餘 0，不會變負數），
+   *    預設起始庫存仍設為新數字；這種款式列在回傳的 clamped。
+   *  - 套用後在 data.migrations 記下 MIRROR_STOCK_MIGRATION；標記已存在就什麼都不做，
+   *    所以之後手動改的庫存不會再被蓋掉。
+   * 直接修改傳入的 data。
+   * @returns {applied:boolean, changed:[{id,name,stock}], clamped:[{id,name,wanted,sold,stock}]}
+   */
+  function forceMirrorStock(data) {
+    const result = { applied: false, changed: [], clamped: [] };
+    if (Array.isArray(data.migrations) && data.migrations.indexOf(MIRROR_STOCK_MIGRATION) >= 0) return result;
+    const Inventory = lib('Inventory', './inventory.js');
+    const events = Array.isArray(data.events) ? data.events : [];
+    const live = events.filter(function (e) { return e && !e.endedAt; });
+    const ev = live.length === 1 && isObj(live[0].stock) ? live[0] : null;
+    const used = ev ? Inventory.usageByStyle((data.orders || []).filter(function (o) { return o && o.eventId === ev.id; })) : {};
+    mirrorTargets(data).forEach(function (t) {
+      const id = t.style.id;
+      t.style.stock = t.stock;
+      let start = t.stock;
+      if (ev) {
+        const sold = used[id] ? used[id].total : 0;
+        if (sold > start) {
+          start = sold;
+          result.clamped.push({ id: id, name: t.style.name, wanted: t.stock, sold: sold, stock: start });
+        }
+        ev.stock[id] = start;
+      }
+      result.changed.push({ id: id, name: t.style.name, stock: start });
+    });
+    data.migrations = (Array.isArray(data.migrations) ? data.migrations : []).concat([MIRROR_STOCK_MIGRATION]);
+    result.applied = true;
+    return result;
+  }
+
+  /** 這份資料（還沒遷移的原始物件）是不是還沒套用過隨身鏡庫存修正。 */
+  function needsMirrorStockFix(raw) {
+    return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(MIRROR_STOCK_MIGRATION) >= 0);
+  }
+
   function isObj(x) {
     return x && typeof x === 'object' && !Array.isArray(x);
   }
@@ -530,6 +632,7 @@
       if (!Array.isArray(o.bundles)) o.bundles = [];
     });
     renamePlaceholders(data);
+    forceMirrorStock(data);
     const s = data.settings;
     const d = defaultSettings();
     Object.keys(d).forEach(function (k) { if (s[k] === undefined) s[k] = clone(d[k]); });
@@ -598,6 +701,8 @@
     CHARACTERS: CHARACTERS, STYLE_RENAMES: STYLE_RENAMES, SET_RENAMES: SET_RENAMES, renamePlaceholders: renamePlaceholders, snapshotName: snapshotName, uid: uid, clone: clone,
     defaults: defaults, defaultProducts: defaultProducts, defaultSets: defaultSets, stockFromDefaults: stockFromDefaults,
     demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate,
+    MIRROR_STOCK: MIRROR_STOCK, MIRROR_STOCK_MIGRATION: MIRROR_STOCK_MIGRATION, forceMirrorStock: forceMirrorStock, needsMirrorStockFix: needsMirrorStockFix,
+    HIDDEN_PRODUCT_IDS: HIDDEN_PRODUCT_IDS, isHiddenProduct: isHiddenProduct, visibleProducts: visibleProducts, isHiddenStyle: isHiddenStyle,
     orderDraft: orderDraft, previewOrderEdit: previewOrderEdit, applyOrderEdit: applyOrderEdit, removeOrder: removeOrder
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -126,8 +126,8 @@ function editPicker(e, ctx) {
     }).join('') || '<p class="muted">沒有徽章組合。</p>';
   } else {
     const list = e.tab === 'freebies'
-      ? S.data.products.filter(function (p) { return p.kind === 'freebie'; })
-      : [productById(e.tab)].filter(Boolean);
+      ? shownProducts().filter(function (p) { return p.kind === 'freebie'; })
+      : [productById(e.tab)].filter(function (p) { return p && !isHidden(p); });
     list.forEach(function (p) {
       p.styles.forEach(function (s) {
         tiles += pickTile('ed-add', 'sid', s.id, s.name, left(s.id), e.draft.styles[s.id] || 0, '', StallData.styleImg(s));
@@ -233,6 +233,10 @@ Object.assign(ACTIONS, {
 
   'ed-add': function (el) {
     const id = el.dataset.sid;
+    if (StallData.isHiddenStyle(S.data, id)) {            // 舊訂單裡原有的數量可以保留或減少，不能再增加
+      toast('這個贈品已停止追蹤，不能再增加');
+      return;
+    }
     if (editAvailable(id) < 1) {
       toast('庫存不足');
       return;

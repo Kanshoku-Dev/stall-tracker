@@ -6,13 +6,136 @@
 function renderProducts() {
   const ev = currentEvent();
   const used = ev ? Inventory.usageByStyle(eventOrders(ev)) : {};
-  return '<div class="card intro-card"><h2 class="pill">商品與款式</h2>' +
+  const stockMode = S.prodMode !== 'edit';
+  const seg = '<div class="seg prod-mode" role="group" aria-label="商品分頁模式">' +
+    '<button class="' + (stockMode ? 'active' : '') + '" data-act="prod-mode" data-mode="stock" aria-pressed="' + stockMode + '">庫存快改</button>' +
+    '<button class="' + (stockMode ? '' : 'active') + '" data-act="prod-mode" data-mode="edit" aria-pressed="' + !stockMode + '">商品編輯</button></div>';
+  const evLine = '<p class="muted">目前場次：' + (ev ? esc(ev.name) : '沒有進行中的場次') + '</p>';
+  if (stockMode) {
+    return '<div class="card intro-card"><h2 class="pill">商品與款式</h2>' + seg +
+      (ev
+        ? '<p>按 <b>−／＋</b> 或直接點數字輸入，改每一款的<b>起始庫存</b>，改完馬上存檔，銷售畫面跟著更新。' +
+          '這裡改的是<b>目前場次的起始庫存</b>，並<b>同時更新預設庫存</b>（下次開新場次帶入的數字）。</p>' +
+          '<p class="muted">剩餘＝起始−已售，所以起始庫存不能低於已售出的數量。要補貨、分開設定預設庫存、改名稱或價格，請切到「商品編輯」。</p>'
+        : '<p>目前<b>沒有進行中的場次</b>，這裡改的是<b>預設庫存</b>（開新場次時帶入的數字）。按 <b>−／＋</b> 或直接點數字輸入，改完馬上存檔。</p>') +
+      evLine + '</div>' +
+      shownProducts().map(function (p) { return renderStockCard(p, ev, used); }).join('') + hiddenNote();
+  }
+  return '<div class="card intro-card"><h2 class="pill">商品與款式</h2>' + seg +
     '<p>點商品展開編輯。<b>預設起始庫存</b>是開新場次時帶入的數字；<b>本場起始</b>是這一場實際備貨（不能低於已售出）。' +
-    '預載的每款數量是「總數平分」的假設，開賣前請改成實際數量。</p>' +
-    '<p class="muted">目前場次：' + (ev ? esc(ev.name) : '沒有進行中的場次（本場欄位停用）') + '</p>' +
+    '這裡兩個數字可以分開改；只想快速修正數量請用「庫存快改」。</p>' +
+    evLine +
     '<div class="row-actions"><button class="btn primary" data-act="add-product">' + ICONS.plus + ' 新增商品</button>' +
     '<button class="btn" data-act="expand-all">' + (S.openProducts.size ? '全部收合' : '全部展開') + '</button></div></div>' +
-    S.data.products.map(function (p) { return renderProductEditor(p, ev, used); }).join('');
+    shownProducts().map(function (p) { return renderProductEditor(p, ev, used); }).join('') + hiddenNote();
+}
+
+/** 商品頁最下面的小說明：哪些商品被隱藏了（v6c）。沒有隱藏的商品就不顯示。 */
+function hiddenNote() {
+  const list = S.data.products.filter(isHidden);
+  if (!list.length) return '';
+  return '<div class="card hidden-note"><p class="muted"><b>已隱藏、不追蹤庫存：</b>' + list.map(function (p) { return esc(p.name); }).join('、') +
+    '。送完為止的贈品不用記錄，所以不會出現在銷售、庫存與開新場次的畫面；以前的訂單紀錄與統計照常保留。</p></div>';
+}
+
+/* ---------- 庫存快改：每款一列，大按鈕直接改起始庫存 ---------- */
+
+/** 一款的庫存數字：起始（沒有進行中場次時＝預設庫存）、已售、剩餘。 */
+function stockNumbers(s, ev, used) {
+  const sold = ev && used[s.id] ? used[s.id].total : 0;
+  const start = ev ? (Number(ev.stock[s.id]) || 0) : (Number(s.stock) || 0);
+  return { start: start, sold: sold, left: start - sold };
+}
+
+function stockTotalsText(p, ev, used) {
+  let start = 0;
+  let left = 0;
+  p.styles.forEach(function (s) {
+    const n = stockNumbers(s, ev, used);
+    start += n.start;
+    left += n.left;
+  });
+  return p.styles.length + ' 款・' + (ev ? '起始共 ' + start + '・剩餘共 ' + left : '預設共 ' + start);
+}
+
+function leftClass(left) {
+  return left <= 0 ? 'zero' : (left <= S.data.settings.low ? 'lowtxt' : '');
+}
+
+function renderStockCard(p, ev, used) {
+  const rows = p.styles.map(function (s) {
+    const n = stockNumbers(s, ev, used);
+    const simg = StallData.styleImg(s);
+    const label = ev ? '起始庫存' : '預設庫存';
+    return '<div class="stk-row" data-stk="' + esc(s.id) + '">' +
+      '<div class="stk-info">' +
+      (simg ? '<img class="thumb tiny style-thumb" src="' + esc(simg) + '" alt="" onerror="styleImgFailed(this)">' : '<span class="stk-dot" style="background:' + esc(s.color || '#ffe4ee') + '"></span>') +
+      '<span class="stk-name"><b>' + esc(s.name) + '</b>' +
+      (ev ? '<small class="stk-sold">已售 ' + n.sold + '</small>' : '') + '</span>' +
+      (ev ? '<span class="stk-left ' + leftClass(n.left) + '"><small>剩餘</small><b>' + n.left + '</b></span>' : '') +
+      '</div>' +
+      '<div class="stk-edit"><span class="stk-label">' + label + '</span>' +
+      '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(s.id) + '" data-d="-1" aria-label="' + esc(s.name) + ' ' + label + '減 1"' + (n.start <= n.sold ? ' disabled' : '') + '>' + ICONS.minus + '</button>' +
+      '<input class="stk-in" type="number" inputmode="numeric" pattern="[0-9]*" min="' + n.sold + '" aria-label="' + esc(s.name) + ' ' + label + '" data-change="stk-set" data-sid="' + esc(s.id) + '" value="' + n.start + '">' +
+      '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(s.id) + '" data-d="1" aria-label="' + esc(s.name) + ' ' + label + '加 1">' + ICONS.plus + '</button>' +
+      '</div></div>';
+  }).join('');
+  return '<div class="card stk-card" data-stk-card="' + esc(p.id) + '">' +
+    '<div class="stk-head"><img class="thumb small" src="' + esc(p.img) + '" alt="">' +
+    '<span class="prod-title"><b>' + esc(p.name) + '</b><small class="stk-total">' + esc(stockTotalsText(p, ev, used)) +
+    '</small>' + (p.tentative ? '<small><span class="tentative">暫定庫存</span></small>' : '') + '</span>' +
+    '<button class="btn soft stk-more" data-act="prod-edit" data-pid="' + esc(p.id) + '">編輯商品</button></div>' +
+    (rows ? '<div class="stk-grid">' + rows + '</div>' : '<p class="muted">還沒有款式，請到「商品編輯」新增。</p>') + '</div>';
+}
+
+/**
+ * 庫存快改：把某款的起始庫存設為 n。
+ * 有進行中的場次：改本場起始庫存＋預設庫存；沒有：只改預設庫存。
+ * n 低於已售出數量時不改（剩餘不能變負數）。
+ * @returns {ok, start, sold, min}
+ */
+function setStartStock(id, n) {
+  const f = findStyle(id);
+  if (!f) return { ok: false };
+  const ev = currentEvent();
+  const sold = styleUsedNow(id);
+  const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(f.style.stock) || 0);
+  if (!Number.isFinite(n) || n < sold) return { ok: false, start: cur, sold: sold, min: sold };
+  if (ev) ev.stock[id] = n;
+  f.style.stock = n;
+  if (f.product.tentative) delete f.product.tentative;
+  save();
+  return { ok: true, start: n, sold: sold, min: sold };
+}
+
+/** 只更新那一列與類別小計（不整頁重畫：連續按 ＋／− 或輸入後直接按按鈕都不會漏掉）。 */
+function refreshStockRow(id) {
+  const f = findStyle(id);
+  const row = document.querySelector('.stk-row[data-stk="' + CSS.escape(id) + '"]');
+  if (!f || !row) {
+    render();
+    return;
+  }
+  const ev = currentEvent();
+  const used = ev ? Inventory.usageByStyle(eventOrders(ev)) : {};
+  const n = stockNumbers(f.style, ev, used);
+  const input = row.querySelector('.stk-in');
+  input.value = n.start;
+  input.min = n.sold;
+  row.querySelector('[data-d="-1"]').disabled = n.start <= n.sold;
+  const left = row.querySelector('.stk-left');
+  if (left) {
+    left.className = 'stk-left ' + leftClass(n.left);
+    left.querySelector('b').textContent = n.left;
+  }
+  const sold = row.querySelector('.stk-sold');
+  if (sold) sold.textContent = '已售 ' + n.sold;
+  const card = row.closest('.stk-card');
+  const total = card && card.querySelector('.stk-total');
+  if (total) total.textContent = stockTotalsText(f.product, ev, used);
+  row.classList.remove('saved');
+  void row.offsetWidth;
+  row.classList.add('saved');
 }
 
 function renderProductEditor(p, ev, used) {
@@ -161,6 +284,31 @@ function hasHistory(predicate) {
 }
 
 Object.assign(ACTIONS, {
+  'prod-mode': function (el) {
+    S.prodMode = el.dataset.mode === 'edit' ? 'edit' : 'stock';
+    render();
+  },
+
+  /** 庫存快改 → 跳到「商品編輯」並展開這個商品 */
+  'prod-edit': function (el) {
+    S.prodMode = 'edit';
+    S.openProducts.add(el.dataset.pid);
+    render();
+    const card = document.querySelector('.prod-head[data-pid="' + CSS.escape(el.dataset.pid) + '"]');
+    if (card) card.scrollIntoView({ block: 'start' });
+  },
+
+  'stk-step': function (el) {
+    const id = el.dataset.sid;
+    const f = findStyle(id);
+    if (!f) return;
+    const ev = currentEvent();
+    const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(f.style.stock) || 0);
+    const r = setStartStock(id, cur + (el.dataset.d === '-1' ? -1 : 1));
+    if (!r.ok) toast('已售出 ' + r.sold + ' 個，起始庫存不能再少了');
+    refreshStockRow(id);
+  },
+
   'toggle-product': function (el) {
     const id = el.dataset.pid;
     if (S.openProducts.has(id)) S.openProducts.delete(id);
@@ -170,7 +318,7 @@ Object.assign(ACTIONS, {
 
   'expand-all': function () {
     if (S.openProducts.size) S.openProducts.clear();
-    else S.data.products.forEach(function (p) { S.openProducts.add(p.id); });
+    else shownProducts().forEach(function (p) { S.openProducts.add(p.id); });
     render();
   },
 
@@ -410,6 +558,18 @@ Object.assign(CHANGES, {
     } else f.style[k] = el.value.trim();
     save();
     if (k === 'group') render();
+  },
+
+  'stk-set': function (el) {
+    const id = el.dataset.sid;
+    const raw = String(el.value).trim();
+    const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+    const r = setStartStock(id, n);
+    if (!r.ok && r.start !== undefined) {
+      if (Number.isFinite(n) && n < r.min) alertBox('無法設定', '這款已售出／已發出 ' + r.sold + ' 個，起始庫存不能低於 ' + r.min + '（剩餘不能變成負數）。已改回 ' + r.start + '。');
+      else toast('請輸入 0 以上的整數');
+    }
+    refreshStockRow(id);
   },
 
   'ev-stock': function (el) {

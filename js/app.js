@@ -49,6 +49,7 @@ function render() {
   document.body.classList.toggle('sheet-open', sheet);       // 窄螢幕：訂單覆蓋層打開時鎖住底下的頁面捲動（CSS 判斷尺寸）
   document.body.classList.toggle('editor-open', !!S.editing);
   updateOrderOverflow();
+  if (S.view === 'settings') refreshSafety();
 }
 
 document.addEventListener('scroll', function (ev) {
@@ -58,7 +59,10 @@ window.addEventListener('resize', updateOrderOverflow);
 
 ACTIONS.go = function (el) {
   S.view = el.dataset.view;
-  if (el.dataset.open) S.openProducts.add(el.dataset.open);
+  if (el.dataset.open) {
+    S.openProducts.add(el.dataset.open);
+    S.prodMode = 'edit';
+  }
   const url = new URL(location.href);
   url.searchParams.set('view', S.view);
   url.searchParams.delete('demo');
@@ -98,14 +102,42 @@ document.addEventListener('input', function (ev) {
 });
 
 /* 啟動 */
-(function start() {
-  load();
+(async function start() {
+  let loaded = { restored: false };
+  try {
+    loaded = await load();
+  } catch (err) {
+    console.error(err);
+    if (!S.data) S.data = StallData.defaults();   // 不寫入，避免蓋掉任何既有資料
+  }
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
   if (view && RENDERERS[view]) S.view = view;
-  const first = S.data.products.find(function (p) { return p.kind !== 'freebie'; });
+  const first = shownProducts().find(function (p) { return p.kind !== 'freebie'; });
   if (first) S.sellTab = first.id;
   render();
+  // 開啟時的通知一個接一個顯示（不擋後面的啟動步驟）
+  (async function notices() {
+    if (loaded.restored) {
+      await alertBox('已從備份儲存還原', '這台裝置的主要儲存是空的或已損毀，已從備份儲存（IndexedDB）還原資料：共 ' +
+        S.data.orders.length + ' 筆訂單紀錄、' + S.data.events.length + ' 個場次。\n請確認資料正確，並到「設定」按「備份」另存一份。');
+    }
+    if (loaded.mirrorFix) {
+      const fix = loaded.mirrorFix;
+      const ev = currentEvent();
+      alertBox('已修正隨身鏡庫存', '已把 8 款隨身鏡的' + (ev ? '本場起始庫存與預設庫存' : '預設庫存') + '改成實際數量（只會做這一次）：\n' +
+        fix.changed.map(function (c) { return c.name.split('．')[0] + ' ' + c.stock; }).join('、') +
+        (fix.clamped.length ? '\n\n注意：' + fix.clamped.map(function (c) {
+          return c.name + ' 已賣出 ' + c.sold + ' 個，比實際數量 ' + c.wanted + ' 還多，本場起始先設為 ' + c.stock + '（剩餘 0）';
+        }).join('；') + '。請到「商品」確認。' : '') +
+        '\n之後要再改，請到「商品 > 庫存快改」。');
+    }
+  })();
+  // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
+  StallStorage.requestPersist().then(function (p) {
+    S.safety.persist = p;
+    if (S.view === 'settings') refreshSafety();
+  });
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('./sw.js').catch(function () { /* 離線快取失敗不影響使用 */ });
   }

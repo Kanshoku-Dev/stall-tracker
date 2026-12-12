@@ -1,12 +1,26 @@
 /*
- * js/settings.js — 設定：攤位資訊、低庫存門檻、滿額贈、CSV 匯出、JSON 備份還原、範例資料、重設
+ * js/settings.js — 設定：資料安全（持久儲存、備份／匯入、自動快照）、攤位資訊、低庫存門檻、滿額贈、CSV 匯出、範例資料、重設
  */
 'use strict';
 
 function renderSettings() {
   const s = S.data.settings;
   const g = s.freeGift;
-  return '<div class="card"><h2 class="pill">攤位資訊</h2>' +
+  return '<div class="card safety-card"><h2 class="pill">資料安全</h2>' +
+    '<p>資料存在這台裝置的瀏覽器裡（主要儲存＋備份儲存兩份），不會自動同步到別的裝置。<b>每天收攤請按「備份」另存一份檔案。</b></p>' +
+    '<div id="safety-status" class="safety-status">' + safetyStatusHtml() + '</div>' +
+    '<div class="row-actions backup-actions">' +
+    '<button class="btn primary backup-btn" data-act="backup">' + ICONS.down + '備份（匯出 JSON 檔）</button>' +
+    '<label class="btn" for="restore-file">匯入備份</label><input id="restore-file" type="file" accept="application/json,.json,text/plain" data-change="restore" hidden>' +
+    '<button class="btn" data-act="csv">匯出 CSV（全部場次）</button>' +
+    '</div>' +
+    '<p class="muted">iPhone／iPad 按「備份」會跳出分享選單，可以「儲存到檔案」（iCloud 雲碟）或 AirDrop；其他裝置直接下載。匯入備份會取代目前全部資料（匯入前會自動留一筆快照）。</p></div>' +
+
+    '<div class="card snap-card"><h2 class="pill">自動快照</h2>' +
+    '<p class="muted">每次資料有變更，幾秒後自動留一筆快照在這台裝置的備份儲存：保留最近 ' + StallStorage.KEEP_RECENT + ' 筆，另外最近 ' + StallStorage.KEEP_HOURS + ' 小時每小時保留 1 筆。誤刪、誤改時可以還原到任何一筆。</p>' +
+    '<div id="snap-list" class="snap-list">' + snapListHtml() + '</div></div>' +
+
+    '<div class="card"><h2 class="pill">攤位資訊</h2>' +
     '<p class="muted">顯示在頁首，輸入後立即更新。</p>' +
     '<div class="edit-grid">' +
     '<label>日期標籤（用 / 分兩行）<input data-input="setting" data-k="date" value="' + esc(s.date) + '"></label>' +
@@ -19,25 +33,103 @@ function renderSettings() {
     '<div class="edit-grid">' +
     '<label class="check"><input type="checkbox" data-change="gift-enabled"' + (g.enabled ? ' checked' : '') + '> 啟用滿額贈</label>' +
     '<label>門檻 NT$（每滿一次贈 1 個，可累贈）<input type="number" inputmode="numeric" min="1" data-change="gift-threshold" value="' + g.threshold + '"></label>' +
-    '<label>贈品商品<select data-change="gift-product">' + S.data.products.map(function (p) {
+    '<label>贈品商品<select data-change="gift-product">' + S.data.products.filter(function (p) { return !isHidden(p) || p.id === g.productId; }).map(function (p) {
       return '<option value="' + esc(p.id) + '"' + (p.id === g.productId ? ' selected' : '') + '>' + esc(p.name) + '</option>';
     }).join('') + '</select></label></div>' +
     '<p class="muted">應付總額（含徽章8入組）每滿門檻送 1 個，客人可任選款式；贈品會扣庫存。</p></div>' +
 
     '<div class="card"><h2 class="pill">資料管理</h2>' +
-    '<p>資料只存在這台裝置的瀏覽器裡，不會自動同步。<b>每天收攤請備份 JSON</b>。</p>' +
-    '<div class="row-actions">' +
-    '<button class="btn primary" data-act="csv">匯出 CSV（全部場次）</button>' +
-    '<button class="btn primary" data-act="backup">備份 JSON</button>' +
-    '<label class="btn" for="restore-file">還原 JSON</label><input id="restore-file" type="file" accept="application/json,.json" data-change="restore" hidden>' +
-    '</div>' +
     '<div class="row-actions">' +
     '<button class="btn soft" data-act="load-demo">載入範例資料</button>' +
     '<button class="btn danger-soft" data-act="reset">重設為預載商品</button></div>' +
-    '<p class="muted">載入範例或重設會取代全部資料（商品、場次、銷售），請先備份。</p></div>' +
+    '<p class="muted">載入範例或重設會取代全部資料（商品、場次、銷售），請先備份；執行前也會自動留一筆快照。</p></div>' +
 
     '<div class="card"><h2 class="pill">關於</h2>' +
-    '<p class="muted">risuchill 擺攤記帳 v5・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
+    '<p class="muted">risuchill 擺攤記帳 v6・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
+}
+
+/* ---------- 資料安全：狀態與快照清單（非同步取得後只更新這兩塊，不重畫整頁，輸入中的欄位不受影響） ---------- */
+
+function lastBackupTime() {
+  try {
+    return Number(localStorage.getItem('stall-tracker-last-backup')) || 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
+function safetyStatusHtml() {
+  const st = Store.status();
+  const p = S.safety.persist;
+  const e = S.safety.estimate;
+  let persist;
+  if (!p) persist = ['wait', '確認中…'];
+  else if (!p.supported) persist = ['warn', '瀏覽器不支援（請務必每天備份）'];
+  else if (p.persisted) persist = ['ok', '已取得持久儲存（瀏覽器不會自動清除）'];
+  else persist = ['warn', '未取得（空間不足時瀏覽器可能清除資料；加入主畫面後較容易取得）'];
+  const idb = st.idb ? ['ok', '正常（每次存檔同步寫入）'] : ['warn', '無法使用（只存在主要儲存，請務必每天備份）'];
+  const last = lastBackupTime();
+  const rows = [
+    ['持久儲存', persist],
+    ['備份儲存（IndexedDB）', idb],
+    ['儲存用量', ['', e ? StallStorage.fmtBytes(e.usage) + (e.quota ? '／可用約 ' + StallStorage.fmtBytes(e.quota) : '') : (e === null ? '確認中…' : '瀏覽器不提供')]],
+    ['上次匯出備份檔', [last ? 'ok' : 'warn', last ? fmtTime(new Date(last).toISOString()) : '還沒有備份過']]
+  ];
+  if (!st.localOk) rows.push(['主要儲存', ['warn', '上次寫入失敗，資料目前只在備份儲存，請立刻備份']]);
+  return rows.map(function (r) {
+    return '<div class="st-row"><span class="st-k">' + esc(r[0]) + '</span><span class="st-v ' + r[1][0] + '">' +
+      (r[1][0] ? '<i class="st-dot"></i>' : '') + esc(r[1][1]) + '</span></div>';
+  }).join('');
+}
+
+function snapSummary(m) {
+  return m.orders + ' 筆訂單・' + money(m.revenue) + '・' + m.events + ' 個場次';
+}
+
+function snapListHtml() {
+  const list = S.safety.snaps;
+  if (!Store.status().idb) return '<p class="muted">這個瀏覽器無法使用備份儲存（IndexedDB），沒有自動快照。請用上面的「備份」按鈕存檔。</p>';
+  if (!list) return '<p class="muted">讀取中…</p>';
+  if (!list.length) return '<p class="muted">還沒有快照。</p>';
+  const LIMIT = 8;
+  const shown = S.safety.showAll ? list : list.slice(0, LIMIT);
+  return '<ul class="snaps">' + shown.map(function (m) {
+    return '<li class="snap"><div class="snap-info"><b class="snap-time">' + esc(fmtTime(new Date(m.time).toISOString())) + '</b>' +
+      '<span class="snap-tag ' + (m.kind === 'safety' ? 'safety' : '') + '">' + esc(m.reason || '自動') + '</span>' +
+      '<span class="snap-sum">' + esc(snapSummary(m)) + '</span></div>' +
+      '<div class="snap-actions"><button class="btn small" data-act="snap-view" data-id="' + m.id + '">查看</button>' +
+      '<button class="btn small soft" data-act="snap-restore" data-id="' + m.id + '">還原</button></div></li>';
+  }).join('') + '</ul>' +
+    (list.length > LIMIT
+      ? '<button class="btn soft snap-more" data-act="snap-toggle">' + (S.safety.showAll ? '只顯示最近 ' + LIMIT + ' 筆' : '顯示全部 ' + list.length + ' 筆') + '</button>'
+      : '');
+}
+
+/** 重新取得持久儲存狀態、用量、快照清單，並更新設定頁上的兩個區塊。 */
+let safetyBusy = false;
+async function refreshSafety() {
+  if (safetyBusy) return;
+  safetyBusy = true;
+  try {
+    const got = await Promise.all([StallStorage.estimate(), Store.listSnapshots()]);
+    S.safety.estimate = got[0] || false;
+    S.safety.snaps = got[1];
+  } finally {
+    safetyBusy = false;
+  }
+  const a = document.getElementById('safety-status');
+  const b = document.getElementById('snap-list');
+  if (a) a.innerHTML = safetyStatusHtml();
+  if (b) b.innerHTML = snapListHtml();
+}
+
+function snapMeta(id) {
+  return (S.safety.snaps || []).find(function (m) { return String(m.id) === String(id); }) || null;
+}
+
+/** 覆蓋全部資料之前，先把目前資料存成一筆安全快照（備份儲存不能用時略過）。 */
+function snapshotBefore(reason) {
+  return Store.snapshotNow(S.data, reason).catch(function () { return null; });
 }
 
 function csvText() {
@@ -80,7 +172,7 @@ async function replaceData(next, message) {
   S.editingSet = null;
   S.editing = null;
   S.statsEventId = '';
-  S.sellTab = S.data.products[0] ? S.data.products[0].id : 'sets';
+  S.sellTab = shownProducts()[0] ? shownProducts()[0].id : 'sets';
   save();
   render();
   toast(message);
@@ -92,19 +184,111 @@ Object.assign(ACTIONS, {
     toast('已匯出 CSV');
   },
 
+  /**
+   * 備份：完整資料匯出成 JSON 檔。
+   * 觸控裝置（iPhone／iPad）支援分享檔案時用分享選單（可存到 iCloud「檔案」或 AirDrop），否則下載。
+   * 注意：navigator.share 必須在點擊當下呼叫，前面不能有 await。
+   */
   backup: function () {
-    download('擺攤記帳備份-' + stamp() + '.json', JSON.stringify(S.data, null, 2), 'application/json');
-    toast('已下載備份');
+    const name = StallStorage.backupFileName(new Date());
+    const text = StallStorage.backupText(S.data);
+    const done = function (msg) {
+      try { localStorage.setItem('stall-tracker-last-backup', String(Date.now())); } catch (err) { /* 只是紀錄時間 */ }
+      toast(msg);
+      refreshSafety();
+    };
+    const touch = (navigator.maxTouchPoints || 0) > 0;
+    if (touch && typeof File === 'function' && navigator.share && navigator.canShare) {
+      let file = null;
+      ['application/json', 'text/plain'].some(function (type) {
+        try {
+          const f = new File([text], name, { type: type });
+          if (navigator.canShare({ files: [f] })) file = f;
+        } catch (err) { /* 換下一種 */ }
+        return !!file;
+      });
+      if (file) {
+        return navigator.share({ files: [file], title: '擺攤記帳備份' }).then(function () {
+          done('已分享備份檔');
+        }, function (err) {
+          if (err && err.name === 'AbortError') {
+            toast('已取消，沒有備份');
+            return;
+          }
+          download(name, text, 'application/json');   // 分享失敗就改成下載
+          done('已下載備份');
+        });
+      }
+    }
+    download(name, text, 'application/json');
+    done('已下載備份');
+  },
+
+  'snap-toggle': function () {
+    S.safety.showAll = !S.safety.showAll;
+    const b = document.getElementById('snap-list');
+    if (b) b.innerHTML = snapListHtml();
+  },
+
+  'snap-view': async function (el) {
+    const m = snapMeta(el.dataset.id);
+    const r = await Store.readSnapshot(Number(el.dataset.id));
+    if (!r.ok) {
+      alertBox('無法讀取快照', r.error);
+      return;
+    }
+    const d = r.data;
+    const evRows = d.events.slice().reverse().slice(0, 6).map(function (ev) {
+      const orders = d.orders.filter(function (o) { return o.eventId === ev.id; });
+      const sm = StallStorage.summarize({ orders: orders, events: [] });
+      return '<tr><td>' + esc(ev.name) + (ev.endedAt ? '' : '（進行中）') + '</td><td>' + sm.orders + ' 筆</td><td>' + esc(money(sm.revenue)) + '</td></tr>';
+    }).join('');
+    const lastOrder = d.orders[d.orders.length - 1];
+    const go = await ask({
+      title: '快照內容',
+      html: '<div class="snap-detail"><p><b>' + esc(fmtTime(new Date(m ? m.time : Date.now()).toISOString())) + '</b>　' + esc(m ? m.reason : '') + '</p>' +
+        '<p>' + d.products.length + ' 個商品、' + d.badgeSets.length + ' 個徽章組合、' + d.events.length + ' 個場次、' + d.orders.length + ' 筆紀錄（含只領無料）。</p>' +
+        (evRows ? '<div class="table-wrap"><table class="snap-table"><thead><tr><th>場次</th><th>訂單</th><th>營收</th></tr></thead><tbody>' + evRows + '</tbody></table></div>' : '') +
+        '<p class="muted">' + (lastOrder ? '最後一筆：' + esc(fmtTime(lastOrder.time)) + '　' + esc(money(lastOrder.total)) : '沒有訂單') + '</p></div>',
+      ok: '還原這筆快照', cancel: '關閉', danger: true
+    });
+    if (go) ACTIONS['snap-restore'](el);
+  },
+
+  'snap-restore': async function (el) {
+    const id = Number(el.dataset.id);
+    const m = snapMeta(id);
+    const r = await Store.readSnapshot(id);
+    if (!r.ok) {
+      alertBox('無法還原', r.error);
+      return;
+    }
+    const now = StallStorage.summarize(S.data);
+    const ok = await ask({
+      title: '還原快照',
+      message: '要還原到 ' + (m ? fmtTime(new Date(m.time).toISOString()) : '這筆快照') + ' 的資料嗎？\n' +
+        '快照：' + (m ? snapSummary(m) : r.data.orders.length + ' 筆紀錄') + '\n' +
+        '目前：' + now.orders + ' 筆訂單・' + money(now.revenue) + '・' + now.events + ' 個場次\n' +
+        '還原會取代目前全部資料；目前的資料會先存成一筆快照（標示「還原前」），可以再還原回來。',
+      ok: '還原', danger: true
+    });
+    if (!ok) return;
+    await snapshotBefore('還原前');
+    await replaceData(r.data, '已還原快照');
   },
 
   'load-demo': async function () {
     const ok = await ask({ title: '載入範例資料', message: '會用預載商品＋範例銷售取代目前全部資料。確定？', ok: '載入範例', danger: true });
-    if (ok) replaceData(StallData.demo(), '已載入範例資料');
+    if (!ok) return;
+    await snapshotBefore('載入範例前');
+    await replaceData(StallData.demo(), '已載入範例資料');
   },
 
   reset: async function () {
     const ok = await ask({ title: '重設為預載商品', message: '會清除所有銷售紀錄與場次，商品回到預載狀態。確定？', ok: '重設', danger: true });
-    if (ok) replaceData(StallData.defaults(), '已重設為預載商品');
+    if (!ok) return;
+    await snapshotBefore('重設前');
+    await replaceData(StallData.defaults(), '已重設為預載商品');
   }
 });
 
@@ -129,29 +313,36 @@ Object.assign(CHANGES, {
     S.cart.gifts = {};
     save();
   },
+  /** 匯入備份：驗證格式並套用既有遷移（StallData.validate → migrate），確認後先留快照再取代。 */
   restore: async function (el) {
     const file = el.files && el.files[0];
     el.value = '';
     if (!file) return;
-    let parsed;
+    let text = '';
     try {
-      parsed = JSON.parse(await file.text());
+      text = await file.text();
     } catch (err) {
-      alertBox('無法還原', '這不是有效的 JSON 檔。');
+      alertBox('無法匯入', '讀不到這個檔案。');
       return;
     }
-    const checked = StallData.validate(parsed);
-    if (!checked.ok) {
-      alertBox('無法還原', '備份格式不正確（需要 v2 備份）：' + checked.error);
+    const r = StallStorage.parseBackup(text, StallData.validate);
+    if (!r.ok) {
+      alertBox('無法匯入', '備份格式不正確：' + r.error + '。目前的資料沒有變動。');
       return;
     }
-    const d = checked.data;
+    const d = r.data;
+    const sm = StallStorage.summarize(d);
+    const now = StallStorage.summarize(S.data);
     const ok = await ask({
-      title: '還原備份',
-      message: '備份內容：' + d.products.length + ' 個商品、' + d.badgeSets.length + ' 個徽章組合、' + d.events.length + ' 個場次、' + d.orders.length + ' 筆訂單。\n還原會取代目前全部資料，確定？',
-      ok: '還原', danger: true
+      title: '匯入備份',
+      message: '備份內容：' + d.products.length + ' 個商品、' + d.badgeSets.length + ' 個徽章組合、' + d.events.length + ' 個場次、' + sm.orders + ' 筆訂單・' + money(sm.revenue) + '。\n' +
+        '目前：' + now.events + ' 個場次、' + now.orders + ' 筆訂單・' + money(now.revenue) + '。\n' +
+        '匯入會取代目前全部資料（目前的資料會先存成一筆快照），確定？',
+      ok: '匯入', danger: true
     });
-    if (ok) replaceData(d, '已還原備份');
+    if (!ok) return;
+    await snapshotBefore('匯入前');
+    await replaceData(d, '已匯入備份');
   }
 });
 

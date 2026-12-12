@@ -18,9 +18,9 @@ function statsEvent() {
 function statsCatalog(ev, orders) {
   const products = [];
   const byId = {};
-  function ensureProduct(id, name, kind, deleted, img) {
+  function ensureProduct(id, name, kind, deleted, img, hidden) {
     if (!byId[id]) {
-      byId[id] = { id: id, name: name, kind: kind || 'normal', deleted: deleted, img: img, styles: [], styleIds: new Set() };
+      byId[id] = { id: id, name: name, kind: kind || 'normal', deleted: deleted, img: img, hidden: !!hidden, styles: [], styleIds: new Set() };
       products.push(byId[id]);
     }
     return byId[id];
@@ -30,9 +30,17 @@ function statsCatalog(ev, orders) {
     prod.styleIds.add(id);
     prod.styles.push({ id: id, name: name, deleted: deleted });
   }
+  // 被隱藏的商品（v6c）：只有這個場次的訂單裡真的出現過的款式才列出來，而且不算進庫存數字
+  const inOrders = new Set();
+  orders.forEach(function (o) {
+    (o.items || []).forEach(function (i) { if (i.type !== 'set' && i.styleId) inOrders.add(i.styleId); });
+  });
   S.data.products.forEach(function (p) {
-    const prod = ensureProduct(p.id, p.name, p.kind, false, p.img);
-    p.styles.forEach(function (s) { addStyle(prod, s.id, s.name, false); });
+    const hidden = isHidden(p);
+    const styles = hidden ? p.styles.filter(function (s) { return inOrders.has(s.id); }) : p.styles;
+    if (hidden && !styles.length) return;
+    const prod = ensureProduct(p.id, p.name, p.kind, false, p.img, hidden);
+    styles.forEach(function (s) { addStyle(prod, s.id, s.name, false); });
   });
   // 已刪除的款式：從場次庫存與訂單明細找回快照
   function fromSnapshot(styleId, item) {
@@ -68,7 +76,7 @@ function renderSummary() {
   const catalog = statsCatalog(ev, orders);
   const startOf = function (id) { return Number(ev.stock[id]) || 0; };
   const leftOf = function (id) { return Math.max(0, rem[id] !== undefined ? rem[id] : 0); };
-  const tracked = catalog.reduce(function (a, p) { return a.concat(p.styles.filter(function (s) { return s.id in ev.stock; })); }, []);
+  const tracked = catalog.filter(function (p) { return !p.hidden; }).reduce(function (a, p) { return a.concat(p.styles.filter(function (s) { return s.id in ev.stock; })); }, []);
   const remainingTotal = sum(tracked, function (s) { return leftOf(s.id); });
   const startTotal = sum(tracked, function (s) { return startOf(s.id); });
 
@@ -221,7 +229,13 @@ function freebieTable(catalog, st, startOf, leftOf) {
   catalog.filter(function (p) { return p.kind === 'freebie'; }).forEach(function (p) {
     p.styles.forEach(function (s) {
       const u = st.byStyle[s.id] || { free: 0 };
-      rows.push('<tr class="' + (u.free ? '' : 'unsold') + '"><td>' + esc(p.name === s.name ? s.name : p.name + '／' + s.name) + (s.deleted || p.deleted ? '<em class="deleted">已刪除</em>' : '') + '</td>' +
+      const label = esc(p.name === s.name ? s.name : p.name + '／' + s.name) + (s.deleted || p.deleted ? '<em class="deleted">已刪除</em>' : '');
+      if (p.hidden) {                                   // 已隱藏：只留發出數量，不顯示庫存
+        rows.push('<tr><td>' + label + '<em class="deleted">不追蹤庫存</em></td>' +
+          '<td class="num"><b>' + u.free + '</b></td><td class="num" colspan="2">—</td></tr>');
+        return;
+      }
+      rows.push('<tr class="' + (u.free ? '' : 'unsold') + '"><td>' + label + '</td>' +
         '<td class="num"><b>' + u.free + '</b></td><td class="num ' + (leftOf(s.id) <= 0 ? 'zero' : '') + '">' + leftOf(s.id) + '</td><td class="num">' + startOf(s.id) + '</td></tr>');
     });
   });

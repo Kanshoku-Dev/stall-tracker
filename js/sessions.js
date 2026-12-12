@@ -47,7 +47,7 @@ function renderDraft() {
     '<button class="btn soft" data-act="draft-prev"' + (prev ? '' : ' disabled') + '>帶入上一場剩餘' + (prev ? '（' + esc(prev.name) + '）' : '') + '</button>' +
     '<button class="btn soft" data-act="draft-default">使用預設起始庫存</button>' +
     '<button class="btn soft" data-act="draft-all">每款全部設為…</button></div>' +
-    S.data.products.map(function (p) {
+    shownProducts().map(function (p) {
       return '<div class="draft-product"><div class="draft-head"><img class="thumb tiny" src="' + esc(p.img) + '" alt=""><b>' + esc(p.name) + '</b>' +
         '<span class="muted">共 <span data-draft-total="' + esc(p.id) + '">' + sum(p.styles, function (s) { return d.stock[s.id] || 0; }) + '</span></span>' +
         '<button class="btn soft" data-act="draft-product" data-pid="' + esc(p.id) + '">此類別每款設為 N</button></div>' +
@@ -67,8 +67,8 @@ function defaultEventName() {
 
 Object.assign(ACTIONS, {
   'new-event': function () {
-    const stock = {};
-    S.data.products.forEach(function (p) { p.styles.forEach(function (s) { stock[s.id] = s.stock; }); });
+    const stock = {};                                   // 草稿只放沒被隱藏的商品（畫面上要設定的那些）
+    shownProducts().forEach(function (p) { p.styles.forEach(function (s) { stock[s.id] = s.stock; }); });
     S.draft = { name: defaultEventName(), stock: stock };
     render();
     window.scrollTo({ top: 0 });
@@ -78,7 +78,7 @@ Object.assign(ACTIONS, {
     const prev = previousEvent();
     if (!prev) return;
     const rem = Inventory.remainingMap(prev, eventOrders(prev));
-    S.data.products.forEach(function (p) {
+    shownProducts().forEach(function (p) {
       p.styles.forEach(function (s) { S.draft.stock[s.id] = s.id in prev.stock ? Math.max(0, rem[s.id] || 0) : s.stock; });
     });
     render();
@@ -86,7 +86,7 @@ Object.assign(ACTIONS, {
   },
 
   'draft-default': function () {
-    S.data.products.forEach(function (p) { p.styles.forEach(function (s) { S.draft.stock[s.id] = s.stock; }); });
+    shownProducts().forEach(function (p) { p.styles.forEach(function (s) { S.draft.stock[s.id] = s.stock; }); });
     render();
     toast('已套用預設起始庫存');
   },
@@ -95,7 +95,7 @@ Object.assign(ACTIONS, {
     const n = await ask({ title: '每款全部設為', message: '所有商品的每一款起始庫存都設為：', input: { label: '每款數量', type: 'number', min: 0, value: 0 }, ok: '套用' });
     if (n === null) return;
     Object.keys(S.draft.stock).forEach(function (k) { S.draft.stock[k] = n; });
-    S.data.products.forEach(function (p) { p.styles.forEach(function (s) { S.draft.stock[s.id] = n; }); });
+    shownProducts().forEach(function (p) { p.styles.forEach(function (s) { S.draft.stock[s.id] = n; }); });
     render();
   },
 
@@ -126,7 +126,10 @@ Object.assign(ACTIONS, {
     const now = new Date().toISOString();
     if (cur) cur.endedAt = now;
     const stock = {};
-    S.data.products.forEach(function (p) { p.styles.forEach(function (s) { stock[s.id] = toInt(S.draft.stock[s.id], 0); }); });
+    // 被隱藏的商品不在草稿裡：沿用預設庫存，資料結構保持完整（之後恢復顯示時不會變成 0）
+    S.data.products.forEach(function (p) {
+      p.styles.forEach(function (s) { stock[s.id] = isHidden(p) ? toInt(s.stock, 0) : toInt(S.draft.stock[s.id], 0); });
+    });
     const ev = { id: 'ev-' + StallData.uid(), name: name, startedAt: now, endedAt: null, stock: stock };
     S.data.events.push(ev);
     S.draft = null;

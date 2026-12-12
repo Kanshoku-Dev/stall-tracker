@@ -42,7 +42,8 @@ function cartCount() {
 
 function sellTabs() {
   const tabs = [];
-  S.data.products.forEach(function (p) {
+  const shown = shownProducts();
+  shown.forEach(function (p) {
     if (p.kind === 'freebie') return;
     tabs.push({ id: p.id, label: p.short || p.name });
     if (p.id === 'badge' || (S.data.badgeSets.length && p.id === (S.data.badgeSets[0].productId || 'badge'))) {
@@ -50,7 +51,8 @@ function sellTabs() {
     }
   });
   if (!tabs.some(function (t) { return t.id === 'sets'; })) tabs.push({ id: 'sets', label: '徽章8入組' });
-  if (S.data.products.some(function (p) { return p.kind === 'freebie'; })) tabs.push({ id: 'freebies', label: '贈品' });
+  // 沒有任何（未隱藏的）無料贈品時，不顯示「贈品」分頁
+  if (shown.some(function (p) { return p.kind === 'freebie'; })) tabs.push({ id: 'freebies', label: '贈品' });
   return tabs;
 }
 
@@ -116,6 +118,23 @@ function styleTile(s, ctx) {
     (count ? '<b class="bubble">' + count + '</b>' : '') + '</button>';
 }
 
+/** 全選按鈕最少要有幾款才出現（1、2 款的類別直接點磚塊就好）。 */
+const PICK_ALL_MIN = 3;
+
+/**
+ * 「全選（每款各 1）」按鈕：範圍是一個類別，或類別裡的一組（原色／異色）。
+ * 放在磚塊上方的標題列、次要樣式，離磚塊有距離不易誤觸；點了之後提示可以「復原」。
+ */
+function pickAllButton(p, group, styles, ctx) {
+  if (p.kind === 'freebie' || styles.length < PICK_ALL_MIN) return '';
+  const plan = Inventory.selectAllPlan(styles, ctx.rem, ctx.usage);
+  const none = !plan.add.length;
+  const scope = group ? '全選' + group : '全選';
+  return '<button class="btn pick-all" data-act="pick-all" data-pid="' + esc(p.id) + '" data-group="' + esc(group) + '"' + (none ? ' disabled' : '') +
+    ' aria-label="' + esc(scope + '：' + (group || p.short || p.name) + '有庫存的 ' + plan.add.length + ' 款各加 1 個') + '">' +
+    '<span class="pa-main">' + esc(scope) + '</span><span class="pa-sub">' + (none ? '（已無庫存）' : '（每款各 1）') + '</span></button>';
+}
+
 function styleTiles(p, ctx) {
   let html = '';
   let last = null;
@@ -124,8 +143,11 @@ function styleTiles(p, ctx) {
     const group = s.group || '';
     if (group !== last) {
       if (open) html += '</div>';
-      if (group) html += '<h3 class="group-title">' + esc(group) + '</h3>';
-      html += '<div class="tiles' + (p.styles.some(function (x) { return (x.group || '') === group && StallData.styleImg(x); }) ? ' photo-tiles' : '') + '">';
+      const inGroup = p.styles.filter(function (x) { return (x.group || '') === group; });
+      const btn = pickAllButton(p, group, inGroup, ctx);
+      if (group) html += '<div class="group-row"><h3 class="group-title">' + esc(group) + '</h3>' + btn + '</div>';
+      else if (btn) html += '<div class="group-row no-title">' + btn + '</div>';
+      html += '<div class="tiles' + (inGroup.some(function (x) { return StallData.styleImg(x); }) ? ' photo-tiles' : '') + '">';
       open = true;
       last = group;
     }
@@ -159,7 +181,7 @@ function renderProductPanel(p, ctx) {
 }
 
 function renderFreebiePanel(ctx) {
-  const list = S.data.products.filter(function (p) { return p.kind === 'freebie'; });
+  const list = shownProducts().filter(function (p) { return p.kind === 'freebie'; });
   return list.map(function (p) {
     return '<div class="card cat-card">' +
       '<div class="cat-head"><img class="thumb" src="' + esc(p.img) + '" alt="">' +
@@ -397,12 +419,44 @@ Object.assign(ACTIONS, {
 
   add: function (el) {
     const id = el.dataset.sid;
+    if (StallData.isHiddenStyle(S.data, id)) return;      // 已隱藏的贈品不能加入新訂單
     if (Inventory.availableStyle(id, remainingNow(), cartUsage()) < 1) {
       toast('庫存不足');
       return;
     }
     bump(S.cart.styles, id, 1);
     render();
+  },
+
+  /** 全選：這個類別（或這一組）還有庫存的款式各 +1；售完跳過、不超過庫存；價格與滿額贈照常重算。 */
+  'pick-all': function (el) {
+    const p = productById(el.dataset.pid);
+    if (!p) return;
+    const group = el.dataset.group || '';
+    const styles = p.styles.filter(function (s) { return (s.group || '') === group; });
+    const plan = Inventory.applySelectAll(S.cart, styles, remainingNow(), S.data.badgeSets);
+    if (!plan.add.length) {
+      toast('這些款式都沒有庫存了');
+      return;
+    }
+    render();
+    const label = group || p.short || p.name;
+    let msg = '已加入' + label + ' ' + plan.add.length + ' 款各 1';
+    if (plan.skipped.length) msg += '（' + plan.skipped.length + ' 款沒庫存，已跳過）';
+    // 剛好是某個徽章 8 入組的內容時，提醒組合價比較便宜
+    const set = S.data.badgeSets.find(function (x) {
+      return x.styleIds.length === plan.add.length && x.styleIds.every(function (id) { return plan.add.indexOf(id) >= 0; });
+    });
+    if (set && !plan.skipped.length) msg += '。提醒：「' + set.name + '」' + money(set.price) + ' 是另一個按鈕';
+    toast(msg, {
+      label: '復原',
+      fn: function () {
+        plan.add.forEach(function (id) { if (S.cart.styles[id]) bump(S.cart.styles, id, -1); });
+        trimGifts();
+        render();
+        toast('已復原這次全選');
+      }
+    });
   },
 
   'style-plus': function (el) { ACTIONS.add({ dataset: { sid: el.dataset.id } }); },

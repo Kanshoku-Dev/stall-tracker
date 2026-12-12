@@ -3888,3 +3888,530 @@ body.editor-open {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+/* ================================================================
+ * v6：全選按鈕、資料安全／自動快照、提示上的「復原」按鈕
+ * ================================================================ */
+
+/* 組別標題列：左邊組名（原色／異色），右邊「全選」按鈕；沒有組別的類別只有靠右的按鈕 */
+.group-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 10px;
+}
+
+.group-row .group-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.group-row.no-title {
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.btn.pick-all {
+  flex: none;
+  min-height: 48px;
+  padding: 0 16px;
+  gap: 2px;
+  border: 2px dashed var(--lav);
+  border-radius: 999px;
+  background: var(--lav-2);
+  color: #6b3fd0;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.pick-all .pa-sub {
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.btn.pick-all:disabled {
+  border-color: var(--grey-2);
+  background: #fff;
+  color: var(--grey);
+  opacity: 1;
+}
+
+/* 提示上的動作按鈕（復原這次全選） */
+#toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 28px;
+  text-align: left;
+}
+
+#toast.has-action.show {
+  pointer-events: auto;
+}
+
+.toast-btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--pink-deep);
+  font: inherit;
+  font-weight: 700;
+}
+
+/* 設定：資料安全 */
+.safety-status {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 4px;
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--pink-3);
+}
+
+.st-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: baseline;
+  font-size: 16px;
+}
+
+.st-k {
+  flex: 0 0 11.5em;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.st-v {
+  flex: 1 1 14em;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.st-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--grey);
+}
+
+.st-v.ok .st-dot {
+  background: #3fae6a;
+}
+
+.st-v.warn {
+  color: #b85a14;
+}
+
+.st-v.warn .st-dot {
+  background: var(--orange);
+}
+
+.backup-actions .backup-btn {
+  min-height: 72px;
+  padding: 0 30px;
+  font-size: 20px;
+}
+
+/* 設定：自動快照 */
+.snaps {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.snap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 16px;
+  border: 2px solid var(--pink-2);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.snap-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.snap-time {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.snap-tag {
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--grey-2);
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.snap-tag.safety {
+  background: var(--orange-2);
+  color: #b85a14;
+}
+
+.snap-sum {
+  flex-basis: 100%;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.snap-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.snap-actions .btn {
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 16px;
+}
+
+.snap-more {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 10px;
+}
+
+.snap-detail p {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.snap-table {
+  width: 100%;
+  margin-bottom: 8px;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.snap-table th,
+.snap-table td {
+  padding: 6px 8px;
+  border-bottom: 2px dotted var(--pink-2);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.modal {
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+
+/* 頁尾的備份入口（銷售與設定頁不顯示，避免干擾） */
+.foot-backup {
+  margin-left: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 2px solid var(--pink-2);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--pink-deep);
+  font: inherit;
+  font-weight: 700;
+}
+
+body[data-view="sell"] .foot-backup,
+body[data-view="settings"] .foot-backup {
+  display: none;
+}
+
+/* 窄螢幕：浮動訂單按鈕下方多留空間，最後一排磚塊可以完整捲到按鈕上方 */
+@media (orientation: portrait), (max-width: 999.98px) {
+  .sell-main {
+    padding-bottom: calc(132px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 600px) {
+  .group-row {
+    gap: 8px;
+    margin: 12px 0 8px;
+  }
+
+  .group-row.no-title {
+    margin-top: 0;
+  }
+
+  .btn.pick-all {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 15px;
+  }
+
+  .pick-all .pa-sub {
+    font-size: 14px;
+  }
+
+  .st-k {
+    flex-basis: 100%;
+    font-size: 14px;
+  }
+
+  .st-row {
+    font-size: 15px;
+  }
+
+  .backup-actions .backup-btn {
+    width: 100%;
+    min-height: 64px;
+    padding: 0 12px;
+    font-size: 18px;
+  }
+
+  .snap {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .snap-actions .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  #toast.has-action {
+    width: calc(100vw - 24px);
+    max-width: none;
+    padding-left: 16px;
+  }
+
+  /*
+   * 手機覆蓋層的「下面還有」提示：改成合計區上方獨立的一條細長列（單行），
+   * 不再重複「要送…」那一行，也不會壓在明細上面。
+   */
+  .scroll-hint {
+    min-height: 30px;
+    padding: 2px 12px;
+    border-top: 2px solid #ffd9b8;
+    font-size: 14px;
+  }
+
+  .scroll-hint .hint-give {
+    display: none;
+  }
+}
+
+/* ---------- v6b 商品分頁「庫存快改」：每款一列，大按鈕直接改起始庫存 ---------- */
+
+.seg.prod-mode {
+  margin: 4px 0 10px;
+}
+
+.stk-card {
+  padding-top: 14px;
+}
+
+.stk-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.stk-head .prod-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.stk-head .prod-title b,
+.stk-head .prod-title small {
+  display: block;
+}
+
+.stk-head .prod-title small {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.stk-more {
+  flex: none;
+  min-height: 48px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+.stk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 0 22px;
+}
+
+.stk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--pink-2);
+  border-radius: 12px;
+}
+
+.stk-row.saved {
+  animation: stk-saved 0.7s ease-out;
+}
+
+@keyframes stk-saved {
+  from { background: var(--pink-3); }
+  to { background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stk-row.saved {
+    animation: none;
+  }
+}
+
+.stk-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
+.stk-info .style-thumb {
+  flex: none;
+  background: #fff;
+}
+
+.stk-dot {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--pink-2);
+}
+
+.stk-name {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.stk-name b {
+  display: block;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.stk-name small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.stk-left {
+  flex: none;
+  min-width: 58px;
+  padding: 2px 10px 4px;
+  border-radius: 14px;
+  background: var(--pink-3);
+  text-align: center;
+  line-height: 1.15;
+}
+
+.stk-left small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.stk-left b {
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stk-left.zero {
+  background: var(--grey-2);
+}
+
+.stk-left.lowtxt {
+  background: var(--orange-2);
+}
+
+.stk-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.stk-label {
+  margin-right: 2px;
+  font-size: 14px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.stk-btn {
+  width: 50px;
+  height: 50px;
+  flex: none;
+}
+
+.stk-btn:disabled {
+  border-color: var(--grey-2);
+  color: var(--grey);
+  opacity: 0.7;
+}
+
+.stk-in {
+  width: 78px;
+  min-height: 52px;
+  padding: 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.stk-in::-webkit-outer-spin-button,
+.stk-in::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+@media (max-width: 600px) {
+  .stk-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stk-more {
+    padding: 0 10px;
+  }
+
+  .seg.prod-mode {
+    display: flex;
+  }
+
+  .seg.prod-mode button {
+    flex: 1;
+    min-width: 0;
+  }
+}

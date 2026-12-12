@@ -24,10 +24,12 @@ const S = {
   statsEventId: '',
   rankBy: 'qty',                // 'qty' | 'revenue'
   rankLevel: 'product',         // 'product' | 'style'
+  prodMode: 'stock',            // 商品分頁：'stock' 庫存快改｜'edit' 商品編輯
   openProducts: new Set(),      // 商品分頁展開中的類別
   openStats: new Set(),         // 統計明細展開中的類別
   editingSet: null,             // 編輯中的徽章組合 {id|null, name, price, styleIds}
-  draft: null                   // 新場次草稿 {name, stock}
+  draft: null,                  // 新場次草稿 {name, stock}
+  safety: { persist: null, estimate: null, snaps: null, showAll: false }   // 設定頁「資料安全」：持久儲存狀態、用量、快照清單
 };
 
 /** 事件註冊表：data-act / data-change / data-input 對應的處理函式 */
@@ -39,38 +41,54 @@ function emptyCart() {
   return { styles: {}, sets: {}, gifts: {} };
 }
 
-/* ---------- 儲存 ---------- */
+/* ---------- 儲存（全部經過 storage.js：localStorage＋IndexedDB 鏡像＋自動快照） ---------- */
+
+const Store = StallStorage.create({
+  key: StallData.STORAGE_KEY,
+  local: (function () { try { return window.localStorage; } catch (err) { return null; } })(),
+  openBackend: function () {
+    let idb = null;
+    try { idb = window.indexedDB; } catch (err) { idb = null; }
+    return StallStorage.openIdb(idb);
+  },
+  validate: StallData.validate
+});
 
 function save() {
-  try {
-    localStorage.setItem(StallData.STORAGE_KEY, JSON.stringify(S.data));
-  } catch (err) {
-    toast('儲存失敗：裝置空間可能不足，請先備份資料');
-  }
+  const r = Store.save(S.data);
+  if (!r.ok) toast(r.mirrored ? '這台裝置的主要儲存空間寫入失敗，已存到備份儲存。請到「設定」備份資料' : '儲存失敗：裝置空間可能不足，請先備份資料');
 }
 
-function load() {
+/**
+ * 讀檔（非同步）：localStorage 空的或損毀時會從 IndexedDB 還原。回傳 {restored, source, idb, mirrorFix}。
+ * mirrorFix：這次載入套用了 v6b「隨身鏡起始庫存強制修正」時是 {changed, clamped}，否則 null。
+ */
+async function load() {
   const params = new URLSearchParams(location.search);
-  let raw = null;
-  try {
-    raw = JSON.parse(localStorage.getItem(StallData.STORAGE_KEY));
-  } catch (err) {
-    raw = null;
-  }
-  if (raw) {
-    const checked = StallData.validate(raw);
-    if (checked.ok) {
-      S.data = checked.data;
-      return;
+  const r = await Store.load();
+  r.mirrorFix = null;
+  if (r.data) {
+    S.data = r.data;
+    // 一次性遷移（StallData.validate → migrate）只改了記憶體裡的資料：
+    // 先把修正前的原始資料留一筆安全快照，再馬上存檔，讓「已套用」標記落地。
+    let before = null;
+    try { before = JSON.parse(window.localStorage.getItem(StallData.STORAGE_KEY)); } catch (err) { before = null; }
+    if (before && StallData.needsMirrorStockFix(before) && !StallData.needsMirrorStockFix(S.data)) {
+      const fix = StallData.forceMirrorStock(StallData.clone(before));
+      r.mirrorFix = { changed: fix.changed, clamped: fix.clamped };
+      try { await Store.snapshotNow(before, '隨身鏡庫存修正前'); } catch (err) { /* 快照失敗不擋存檔 */ }
+      save();
     }
-    // 無法辨識的資料：另存一份，避免覆蓋後遺失
-    try {
-      localStorage.setItem(StallData.STORAGE_KEY + '-broken-' + Date.now(), JSON.stringify(raw));
-    } catch (err) { /* 空間不足就算了 */ }
+    return r;
   }
   S.data = params.get('demo') === '1' ? StallData.demo() : StallData.defaults();
   save();
+  return r;
 }
+
+// 離開或切到背景時，把還在等待合併的快照馬上寫入
+window.addEventListener('pagehide', function () { Store.flush(); });
+document.addEventListener('visibilitychange', function () { if (document.hidden) Store.flush(); });
 
 /* ---------- 查詢 ---------- */
 
@@ -89,6 +107,15 @@ function eventOrders(ev) {
 
 function productById(id) {
   return S.data.products.find(function (p) { return p.id === id; }) || null;
+}
+
+/** 沒有被隱藏的商品（v6c：隱藏清單見 data.js 的 HIDDEN_PRODUCT_IDS） */
+function shownProducts() {
+  return StallData.visibleProducts(S.data);
+}
+
+function isHidden(p) {
+  return StallData.isHiddenProduct(p);
 }
 
 function setById(id) {
@@ -338,7 +365,10 @@ function alertBox(title, message) {
 }
 
 let toastTimer = 0;
-function toast(message) {
+/**
+ * 短暫提示。action = {label, fn}：提示上多一顆按鈕（例如「復原」），這時會停留久一點。
+ */
+function toast(message, action) {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -347,9 +377,21 @@ function toast(message) {
     document.body.appendChild(el);
   }
   el.textContent = message;
+  el.classList.toggle('has-action', !!action);
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-btn';
+    b.textContent = action.label;
+    b.addEventListener('click', function () {
+      el.classList.remove('show');
+      action.fn();
+    });
+    el.appendChild(b);
+  }
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, action ? 6000 : 2200);
 }
 
 function download(name, content, type) {
