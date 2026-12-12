@@ -60,8 +60,10 @@ function renderProductEditor(p, ev, used) {
     if (u.single) parts.push('單賣 ' + u.single);
     if (u.set) parts.push('組合 ' + u.set);
     if (u.free) parts.push((p.kind === 'freebie' ? '發出 ' : '贈 ') + u.free);
+    const simg = StallData.styleImg(s);
     return '<tr>' +
-      '<td><input class="name-in" aria-label="款式名稱" data-change="s-field" data-sid="' + esc(s.id) + '" data-field="name" value="' + esc(s.name) + '"></td>' +
+      '<td>' + (simg ? '<div class="name-cell"><img class="thumb tiny style-thumb" src="' + esc(simg) + '" alt="' + esc(s.name) + ' 照片" onerror="styleImgFailed(this)">' : '') +
+      '<input class="name-in" aria-label="款式名稱" data-change="s-field" data-sid="' + esc(s.id) + '" data-field="name" value="' + esc(s.name) + '">' + (simg ? '</div>' : '') + '</td>' +
       '<td><input class="group-in" aria-label="組別" placeholder="—" data-change="s-field" data-sid="' + esc(s.id) + '" data-field="group" value="' + esc(s.group || '') + '"></td>' +
       '<td><input class="num-in" type="number" inputmode="numeric" min="0" aria-label="預設起始庫存" data-change="s-field" data-sid="' + esc(s.id) + '" data-field="stock" value="' + s.stock + '"></td>' +
       '<td><input class="num-in" type="number" inputmode="numeric" min="' + u.total + '" aria-label="本場起始庫存" data-change="ev-stock" data-sid="' + esc(s.id) + '" value="' + start + '"' + (ev ? '' : ' disabled') + '></td>' +
@@ -99,7 +101,10 @@ function renderSetManager(p, ev) {
   const list = sets.map(function (set) {
     if (S.editingSet && S.editingSet.id === set.id) return renderSetEditor(p);
     const names = set.styleIds.map(styleLabel);
-    return '<div class="set-row"><div class="set-info"><b>' + esc(set.name) + '</b><span class="set-price">' + money(set.price) + '</span>' +
+    const simg = StallData.setImg(set);
+    return '<div class="set-row">' +
+      (simg ? '<img class="thumb small set-thumb" src="' + esc(simg) + '" alt="' + esc(set.name) + ' 照片" onerror="styleImgFailed(this)">' : '') +
+      '<div class="set-info"><b>' + esc(set.name) + '</b><span class="set-price">' + money(set.price) + '</span>' +
       '<small>' + esc(summarizeNames(names)) + '</small>' +
       '<small>本場已售 ' + (sold[set.id] ? sold[set.id].qty : 0) + ' 組</small></div>' +
       '<div class="set-acts"><button class="btn soft" data-act="set-edit" data-set="' + esc(set.id) + '">編輯</button>' +

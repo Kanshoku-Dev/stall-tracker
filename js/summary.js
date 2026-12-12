@@ -88,7 +88,10 @@ function renderSummary() {
     return '<div class="metric"><small>' + m[0] + '</small><strong>' + m[1] + '</strong>' + (m[2] ? '<em>' + m[2] + '</em>' : '') + '</div>';
   }).join('');
 
-  return '<div class="card"><h2 class="pill">場次統計</h2>' + select +
+  const mode = statsModeSeg(orders.length);
+  if (S.statsMode === 'orders') return mode + renderOrderLog(ev, orders, select);
+
+  return mode + '<div class="card"><h2 class="pill">場次統計</h2>' + select +
     '<p class="muted">' + esc(ev.name) + '・開始 ' + fmtTime(ev.startedAt) + (ev.endedAt ? '・結束 ' + fmtTime(ev.endedAt) : '・進行中') + '</p>' +
     '<div class="metrics">' + metrics + '</div></div>' +
     '<div class="card"><h2 class="pill">每小時營收</h2>' + hourChart(st) + '</div>' +

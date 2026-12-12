@@ -13,6 +13,99 @@
     'img/free-globe.jpg', 'img/free-exchange.jpg'
   ];
 
+  /**
+   * 款式預設照片對照表（依款式 id）。款式資料本身不存 img，
+   * 所以已存在 iPad 的 localStorage 資料不必遷移就能顯示照片。
+   */
+  const STYLE_IMAGES = {};
+  for (let n = 1; n <= 8; n++) {
+    STYLE_IMAGES['mirror-' + n] = 'img/mirror-style-' + n + '.jpg';
+    STYLE_IMAGES['fan-' + n] = 'img/fan-style-' + n + '.jpg';
+    STYLE_IMAGES['sticker-o-' + n] = 'img/sticker-o-' + n + '.jpg';
+    STYLE_IMAGES['sticker-x-' + n] = 'img/sticker-x-' + n + '.jpg';
+    STYLE_IMAGES['badge-o-' + n] = 'img/badge-o-' + n + '.jpg';
+    STYLE_IMAGES['badge-x-' + n] = 'img/badge-x-' + n + '.jpg';
+  }
+  /** 徽章 8 入組預設照片（依組合 id）。 */
+  const SET_IMAGES = { 'set-o': 'img/badge-set-o.jpg', 'set-x': 'img/badge-set-x.jpg' };
+
+  /** 8 個角色（款式 1–8 的順序）。款名格式「<角色>．<品項>」，中間是全形句點 U+FF0E。 */
+  const CHARACTERS = ['太陽果', '雪人', '鴉鴉', '塗鴉嘰', '章章', '波萬', '小寶', '兔球球'];
+  const NAME_DOT = '\uFF0E';
+
+  function characterNames(item) {
+    return CHARACTERS.map(function (c) { return c + NAME_DOT + item; });
+  }
+
+  /**
+   * v5.1 改名對照：款式 id → { from: 舊的預留名稱, to: 角色名稱 }。
+   * 只有名稱「仍是預留名稱」時才會改（見 renamePlaceholders）。
+   */
+  const STYLE_RENAMES = {};
+  [
+    ['mirror', '款', '隨身鏡'], ['fan', '款', '小透扇'],
+    ['sticker-o', '原色', '轉印貼'], ['sticker-x', '異色', '異色轉印貼'],
+    ['badge-o', '原色', '徽章'], ['badge-x', '異色', '異色徽章']
+  ].forEach(function (row) {
+    CHARACTERS.forEach(function (c, i) {
+      STYLE_RENAMES[row[0] + '-' + (i + 1)] = { from: row[1] + (i + 1), to: c + NAME_DOT + row[2] };
+    });
+  });
+  const SET_RENAMES = {
+    'set-o': { from: '原色8入組', to: '徽章八入組（原色）' },
+    'set-x': { from: '異色8入組', to: '徽章八入組（異色）' }
+  };
+
+  /**
+   * 顯示用：訂單明細裡的名稱快照如果還是 v5.1 之前的預留名稱（款1、原色1、原色8入組…），
+   * 換成目前的名稱（款式／組合已刪除時用角色名稱）。快照本身不改寫；其他名稱原樣回傳。
+   * @param id 款式 id 或組合 id；liveName 目前的名稱（沒有就傳 ''）
+   */
+  function snapshotName(id, name, liveName) {
+    const r = own(STYLE_RENAMES, id) || own(SET_RENAMES, id);
+    if (r && typeof name === 'string' && name.trim() === r.from) return liveName || r.to;
+    return name;
+  }
+
+  function own(map, key) {
+    return typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+  }
+
+  /**
+   * v5.1 安全遷移：把仍是預留名稱（款1…款8、原色1…、異色1…、原色8入組、異色8入組）的
+   * 款式／預設組合改成角色名稱。使用者改過的名稱、庫存、價格、訂單（含名稱快照）一律不動。
+   * 直接修改傳入的 data；可重複執行。回傳改了幾個名稱。
+   */
+  function renamePlaceholders(data) {
+    let changed = 0;
+    function apply(obj, map) {
+      const r = obj && own(map, obj.id);
+      if (r && typeof obj.name === 'string' && obj.name.trim() === r.from) {
+        obj.name = r.to;
+        changed++;
+      }
+    }
+    (Array.isArray(data.products) ? data.products : []).forEach(function (p) {
+      (Array.isArray(p.styles) ? p.styles : []).forEach(function (s) { apply(s, STYLE_RENAMES); });
+    });
+    (Array.isArray(data.badgeSets) ? data.badgeSets : []).forEach(function (set) { apply(set, SET_RENAMES); });
+    return changed;
+  }
+
+  /** 款式照片路徑；沒有照片回傳 ''（畫面維持淡色底 + 款名）。款式自己有 img 欄位時優先。 */
+  function styleImg(style) {
+    if (!style) return '';
+    if (typeof style.img === 'string' && style.img) return style.img;
+    return own(STYLE_IMAGES, style.id) || '';
+  }
+
+  /** 徽章組合照片路徑；沒有回傳 ''。組合自己有 img 欄位時優先。 */
+  function setImg(set) {
+    if (!set) return '';
+    if (typeof set.img === 'string' && set.img) return set.img;
+    return own(SET_IMAGES, set.id) || '';
+  }
+
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
@@ -31,9 +124,9 @@
     return Array.from({ length: n }, function (_, i) { return label + (i + 1); });
   }
 
-  function groupedStyles(prefix, stock) {
-    const a = makeStyles(prefix + '-o', numbered('原色', 8), stock, '原色');
-    const b = makeStyles(prefix + '-x', numbered('異色', 8), stock, '異色');
+  function groupedStyles(prefix, stock, item) {
+    const a = makeStyles(prefix + '-o', characterNames(item), stock, '原色');
+    const b = makeStyles(prefix + '-x', characterNames('異色' + item), stock, '異色');
     b.forEach(function (s, i) { s.color = COLORS[(i + 3) % COLORS.length]; });
     return a.concat(b);
   }
@@ -44,12 +137,12 @@
       {
         id: 'mirror', name: '7cm 壓克力隨身鏡', short: '隨身鏡', price: 200, unit: '個', img: 'img/mirror.jpg', kind: 'normal',
         note: '附可拆同款壓克力小吊飾', rules: [{ qty: 2, price: 380, distinct: false }, { qty: 3, price: 500, distinct: false }],
-        styles: makeStyles('mirror', numbered('款', 8), 30)
+        styles: makeStyles('mirror', characterNames('隨身鏡'), 30)
       },
       {
         id: 'fan', name: '4.5cm 應援小透扇', short: '小透扇', price: 20, unit: '個', img: 'img/fan.jpg', kind: 'normal',
         note: '附同色珠鏈', rules: [{ qty: 8, price: 120, distinct: true }],
-        styles: makeStyles('fan', numbered('款', 8), 60)
+        styles: makeStyles('fan', characterNames('小透扇'), 60)
       },
       {
         id: 'postcard', name: '帥哥明信片', short: '明信片', price: 30, unit: '張', img: 'img/postcard-1.jpg', kind: 'normal',
@@ -59,12 +152,12 @@
       {
         id: 'badge', name: '2.5cm 迷你小徽章', short: '小徽章', price: 30, unit: '個', img: 'img/badge.jpg', kind: 'normal',
         note: '原色/異色可混搭', rules: [{ qty: 2, price: 50, distinct: false }],
-        styles: groupedStyles('badge', 40)
+        styles: groupedStyles('badge', 40, '徽章')
       },
       {
         id: 'sticker', name: '3cm 轉印貼', short: '轉印貼', price: 20, unit: '張', img: 'img/sticker.jpg', kind: 'normal',
         note: '原色8款｜異色8款', rules: [{ qty: 3, price: 50, distinct: false }, { qty: 8, price: 120, distinct: false }],
-        styles: groupedStyles('sticker', 50)
+        styles: groupedStyles('sticker', 50, '轉印貼')
       },
       {
         id: 'acquaint', name: '認親小物／免費貼紙', short: '認親小物', price: 0, unit: '張', img: 'img/free-acquaint.jpg', kind: 'freebie',
@@ -81,8 +174,8 @@
 
   function defaultSets() {
     return [
-      { id: 'set-o', name: '原色8入組', price: 180, productId: 'badge', styleIds: numbered('badge-o-', 8) },
-      { id: 'set-x', name: '異色8入組', price: 180, productId: 'badge', styleIds: numbered('badge-x-', 8) }
+      { id: 'set-o', name: SET_RENAMES['set-o'].to, price: 180, productId: 'badge', styleIds: numbered('badge-o-', 8) },
+      { id: 'set-x', name: SET_RENAMES['set-x'].to, price: 180, productId: 'badge', styleIds: numbered('badge-x-', 8) }
     ];
   }
 
@@ -189,6 +282,167 @@
     return null;
   }
 
+  /* ---------- 歷史訂單修改 / 刪除（純函式，Node 可測） ---------- */
+
+  function lib(name, file) {
+    return root && root[name] ? root[name] : require(file);
+  }
+
+  function sameIds(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    const x = a.slice().sort();
+    const y = b.slice().sort();
+    return x.every(function (id, i) { return id === y[i]; });
+  }
+
+  function addQty(map, id, n) {
+    map[id] = (map[id] || 0) + n;
+  }
+
+  /**
+   * 把一筆訂單拆成可以修改的草稿。
+   * @returns {styles:{styleId:n}, sets:{setId:n}, gifts:{styleId:n}, locked:[明細]}
+   *  - styles：單品與無料贈品；gifts：滿額贈；sets：徽章 8 入組。
+   *  - locked：無法重新計價的明細（款式／組合已刪除、組合內容已改過、商品類型已變），
+   *    只能原樣保留或整行移除，金額與庫存用量照原本的紀錄。
+   */
+  function orderDraft(data, order) {
+    const draft = { styles: {}, sets: {}, gifts: {}, locked: [] };
+    ((order && order.items) || []).forEach(function (item) {
+      const qty = Math.floor(Number(item.qty) || 0);
+      if (qty <= 0) return;
+      if (item.type === 'set') {
+        const set = (data.badgeSets || []).find(function (s) { return s.id === item.setId; });
+        if (set && sameIds(set.styleIds, item.styleIds)) addQty(draft.sets, set.id, qty);
+        else draft.locked.push(clone(item));
+        return;
+      }
+      const found = findStyle(data, item.styleId);
+      if (!found) {
+        draft.locked.push(clone(item));
+        return;
+      }
+      if (item.gift) {
+        addQty(draft.gifts, item.styleId, qty);
+        return;
+      }
+      if ((found.product.kind === 'freebie') !== !!item.free) {
+        draft.locked.push(clone(item));
+        return;
+      }
+      addQty(draft.styles, item.styleId, qty);
+    });
+    return draft;
+  }
+
+  function lockedTotals(locked) {
+    let amount = 0;
+    let gifts = 0;
+    (locked || []).forEach(function (i) {
+      if (i.gift) gifts += Math.floor(Number(i.qty) || 0);
+      if (!i.free) amount += Number(i.amount) || 0;
+    });
+    return { amount: amount, gifts: gifts };
+  }
+
+  function cleanMap(map) {
+    const out = {};
+    Object.keys(map || {}).forEach(function (id) {
+      const n = Math.floor(Number(map[id]) || 0);
+      if (n > 0) out[id] = n;
+    });
+    return out;
+  }
+
+  /**
+   * 試算修改後的訂單（不改動 data）。
+   * 可用庫存 = 該場剩餘 + 這筆訂單原本佔用的數量（也就是「不含這筆訂單」時的剩餘）。
+   * @returns {ok:true, order, changed, total, allowed, chosen, remaining}
+   *       或 {ok:false, error:'missing'|'empty'|'stock'|'gift', short?, allowed?, chosen?, total?, remaining?}
+   *  - remaining：不含這筆訂單（但含保留的鎖定明細）時各款式的剩餘，供畫面顯示可用數量。
+   */
+  function previewOrderEdit(data, orderId, draft, now) {
+    const Pricing = lib('Pricing', './pricing.js');
+    const Inventory = lib('Inventory', './inventory.js');
+    const order = (data.orders || []).find(function (o) { return o.id === orderId; });
+    if (!order) return { ok: false, error: 'missing' };
+    const ev = (data.events || []).find(function (e) { return e.id === order.eventId; });
+    if (!ev) return { ok: false, error: 'missing' };
+    const cart = { styles: cleanMap(draft.styles), sets: cleanMap(draft.sets), gifts: cleanMap(draft.gifts) };
+    const locked = (draft.locked || []).map(clone);
+
+    const others = data.orders.filter(function (o) { return o.eventId === ev.id && o.id !== order.id; });
+    const remaining = Inventory.remainingMap(ev, others.concat([{ items: locked }]));
+    const before = {};                          // 這筆訂單原本各款式的用量（扣掉仍保留的鎖定明細）
+    order.items.forEach(function (item) {
+      Inventory.itemUsage(item).forEach(function (u) { addQty(before, u[0], u[1]); });
+    });
+    locked.forEach(function (item) {
+      Inventory.itemUsage(item).forEach(function (u) { addQty(before, u[0], -u[1]); });
+    });
+
+    const priced = Pricing.priceOrder(data.products, cart.styles, data.badgeSets, cart.sets);
+    const kept = lockedTotals(locked);
+    const total = priced.total + kept.amount;
+    const allowed = Pricing.giftCount(total, data.settings && data.settings.freeGift);
+    const chosen = Object.keys(cart.gifts).reduce(function (a, id) { return a + cart.gifts[id]; }, 0) + kept.gifts;
+    const info = { total: total, allowed: allowed, chosen: chosen, remaining: remaining };
+
+    const original = orderDraft(data, order);
+    const same = function (a, b) { return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b)); };
+    const changed = !(same(original.styles, cart.styles) && same(original.sets, cart.sets) && same(original.gifts, cart.gifts) &&
+      original.locked.length === locked.length);
+    if (!changed) return Object.assign({ ok: true, changed: false, order: order }, info, { total: Number(order.total) || 0 });
+
+    const hasItems = Object.keys(cart.styles).length || Object.keys(cart.sets).length || Object.keys(cart.gifts).length || locked.length;
+    if (!hasItems) return Object.assign({ ok: false, error: 'empty' }, info);
+
+    // 只擋「比原本用得更多」而且超過可用庫存的款式；原本就有的數量一律可以保留。
+    const short = Inventory.checkCart(cart, data.badgeSets, remaining).filter(function (x) {
+      return x.setId || x.need > (before[x.styleId] || 0);
+    });
+    if (short.length) return Object.assign({ ok: false, error: 'stock', short: short }, info);
+    if (chosen > allowed) return Object.assign({ ok: false, error: 'gift' }, info);
+
+    const built = buildOrder(data, { eventId: ev.id, styles: cart.styles, sets: cart.sets, gifts: cart.gifts, time: order.time });
+    const items = built.items.concat(locked);
+    const next = Object.assign({}, order, {
+      items: items,
+      subtotal: built.subtotal + kept.amount,
+      discount: built.discount,
+      total: total,
+      bundles: built.bundles,
+      freebieOnly: items.length > 0 && items.every(function (i) { return i.free; }),
+      editedAt: new Date(now || Date.now()).toISOString()
+    });
+    return Object.assign({ ok: true, changed: true, order: next }, info);
+  }
+
+  function sorted(map) {
+    return Object.keys(map || {}).sort().map(function (k) { return [k, map[k]]; });
+  }
+
+  /**
+   * 修改一筆歷史訂單：重新計價（組合優惠、滿額贈數量上限），庫存改以新的明細計算
+   *（舊明細退回、新明細扣除；徽章組合展開成各款各 1）。超出可用庫存或贈品超過可送數量時不會改動資料。
+   * 訂單保留原本的 id、時間與在清單中的位置，並記錄 editedAt。
+   */
+  function applyOrderEdit(data, orderId, draft, now) {
+    const result = previewOrderEdit(data, orderId, draft, now);
+    if (result.ok && result.changed) {
+      const index = data.orders.findIndex(function (o) { return o.id === orderId; });
+      data.orders[index] = result.order;
+    }
+    return result;
+  }
+
+  /** 刪除整筆訂單（庫存自動回復，因為剩餘是由訂單算出來的）。回傳被刪除的訂單或 null。 */
+  function removeOrder(data, orderId) {
+    const index = (data.orders || []).findIndex(function (o) { return o.id === orderId; });
+    if (index < 0) return null;
+    return data.orders.splice(index, 1)[0];
+  }
+
   function demo(now) {
     const data = defaults(now);
     const ev = data.events[0];
@@ -252,8 +506,8 @@
         const badge = data.products.find(function (p) { return p.id === 'badge'; });
         if (badge && badge.styles.length >= 16) {
           data.badgeSets = [
-            { id: 'set-o', name: '原色8入組', price: 180, productId: 'badge', styleIds: badge.styles.slice(0, 8).map(function (s) { return s.id; }) },
-            { id: 'set-x', name: '異色8入組', price: 180, productId: 'badge', styleIds: badge.styles.slice(8, 16).map(function (s) { return s.id; }) }
+            { id: 'set-o', name: SET_RENAMES['set-o'].to, price: 180, productId: 'badge', styleIds: badge.styles.slice(0, 8).map(function (s) { return s.id; }) },
+            { id: 'set-x', name: SET_RENAMES['set-x'].to, price: 180, productId: 'badge', styleIds: badge.styles.slice(8, 16).map(function (s) { return s.id; }) }
           ];
         }
       }
@@ -275,6 +529,7 @@
       (o.items || []).forEach(function (i) { if (!i.type) i.type = 'style'; });
       if (!Array.isArray(o.bundles)) o.bundles = [];
     });
+    renamePlaceholders(data);
     const s = data.settings;
     const d = defaultSettings();
     Object.keys(d).forEach(function (k) { if (s[k] === undefined) s[k] = clone(d[k]); });
@@ -339,9 +594,11 @@
   }
 
   const api = {
-    STORAGE_KEY: STORAGE_KEY, COLORS: COLORS, IMAGES: IMAGES, uid: uid, clone: clone,
+    STORAGE_KEY: STORAGE_KEY, COLORS: COLORS, IMAGES: IMAGES, STYLE_IMAGES: STYLE_IMAGES, SET_IMAGES: SET_IMAGES, styleImg: styleImg, setImg: setImg,
+    CHARACTERS: CHARACTERS, STYLE_RENAMES: STYLE_RENAMES, SET_RENAMES: SET_RENAMES, renamePlaceholders: renamePlaceholders, snapshotName: snapshotName, uid: uid, clone: clone,
     defaults: defaults, defaultProducts: defaultProducts, defaultSets: defaultSets, stockFromDefaults: stockFromDefaults,
-    demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate
+    demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate,
+    orderDraft: orderDraft, previewOrderEdit: previewOrderEdit, applyOrderEdit: applyOrderEdit, removeOrder: removeOrder
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.StallData = api;

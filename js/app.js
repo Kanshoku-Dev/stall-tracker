@@ -36,14 +36,18 @@ const RENDERERS = {
 function render() {
   if (!RENDERERS[S.view]) S.view = 'sell';
   document.body.dataset.view = S.view;
-  const scroller = document.querySelector('.order-scroll');
-  const keep = scroller ? scroller.scrollTop : 0;
+  // 重新繪製後保留可捲動區塊（訂單明細、修改訂單畫面）的捲動位置
+  const keep = {};
+  document.querySelectorAll('[data-keep]').forEach(function (el) { keep[el.dataset.keep] = el.scrollTop; });
   renderHeader();
   renderNav();
   document.getElementById('main').innerHTML = RENDERERS[S.view]();
-  const next = document.querySelector('.order-scroll');
-  if (next) next.scrollTop = keep;
+  document.getElementById('overlay').innerHTML = S.editing ? renderOrderEditor() : '';
+  document.querySelectorAll('[data-keep]').forEach(function (el) { if (keep[el.dataset.keep]) el.scrollTop = keep[el.dataset.keep]; });
+  const sheet = S.view === 'sell' && S.orderOpen && !!document.querySelector('.order');
   document.body.classList.toggle('has-order', !!document.querySelector('.order'));
+  document.body.classList.toggle('sheet-open', sheet);       // 窄螢幕：訂單覆蓋層打開時鎖住底下的頁面捲動（CSS 判斷尺寸）
+  document.body.classList.toggle('editor-open', !!S.editing);
   updateOrderOverflow();
 }
 
@@ -73,6 +77,12 @@ document.addEventListener('click', function (ev) {
     console.error(err);
     toast('發生錯誤：' + err.message);
   });
+});
+
+document.addEventListener('keydown', function (ev) {
+  if (ev.key !== 'Escape' || document.querySelector('.modal-wrap')) return;
+  if (S.editing) ACTIONS['ed-cancel']();
+  else if (S.view === 'sell' && S.orderOpen) ACTIONS['toggle-order']();
 });
 
 document.addEventListener('change', function (ev) {

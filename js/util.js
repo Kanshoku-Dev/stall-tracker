@@ -18,7 +18,9 @@ const S = {
   view: 'sell',
   sellTab: 'mirror',            // 商品 id、'sets'（徽章8入組）或 'freebies'（贈品）
   cart: emptyCart(),
-  orderOpen: false,             // 直向：底部訂單面板是否展開
+  orderOpen: false,             // 窄螢幕：訂單覆蓋層是否打開（寬螢幕固定右側欄，不受影響）
+  statsMode: 'stats',           // 統計分頁：'stats' 統計｜'orders' 訂單紀錄
+  editing: null,                // 修改中的歷史訂單 {orderId, draft:{styles,sets,gifts,locked}, tab}
   statsEventId: '',
   rankBy: 'qty',                // 'qty' | 'revenue'
   rankLevel: 'product',         // 'product' | 'style'
@@ -161,8 +163,61 @@ function fmtShortTime(iso) {
   return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
-/** 把款名清單壓縮成摘要，例如 ["原色1",…,"原色8"] → "原色 1–8"；["原色1","異色3"] → "原色 1・異色 3" */
+/** 訂單明細的款式名稱（快照；仍是舊預留名稱時顯示目前名稱） */
+function itemStyleName(item) {
+  const f = findStyle(item.styleId);
+  return StallData.snapshotName(item.styleId, item.styleName, f ? f.style.name : '');
+}
+
+/** 訂單明細的組合名稱（快照；仍是舊預設名稱時顯示目前名稱） */
+function itemSetName(item) {
+  const set = setById(item.setId);
+  return StallData.snapshotName(item.setId, item.setName || item.styleName || '徽章8入組', set ? set.name : '');
+}
+
+/** 組合明細裡 8 個款式的名稱 */
+function itemSetStyleNames(item) {
+  const ids = item.styleIds || [];
+  if (!item.styleNames || !item.styleNames.length) return ids.map(styleLabel);
+  return item.styleNames.map(function (name, k) {
+    const f = findStyle(ids[k]);
+    return StallData.snapshotName(ids[k], name, f ? f.style.name : '');
+  });
+}
+
+/** 款名「<角色>．<品項>」拆成 [角色, 品項]；沒有全形句點就回傳 [name, '']。 */
+function splitName(name) {
+  const text = String(name == null ? '' : name);
+  const i = text.indexOf('\uFF0E');
+  if (i <= 0 || i >= text.length - 1) return [text, ''];
+  return [text.slice(0, i), text.slice(i + 1)];
+}
+
+/** 磚塊上的款名：角色一行（大）、品項一行（小），長款名不會被切掉。 */
+function nameHtml(name) {
+  const parts = splitName(name);
+  return '<span class="nm-main">' + esc(parts[0]) + '</span>' + (parts[1] ? '<span class="nm-sub">' + esc(parts[1]) + '</span>' : '');
+}
+
+/**
+ * 把款名清單壓縮成摘要：
+ *  ["原色1",…,"原色8"] → "原色 1–8"；["原色1","異色3"] → "原色 1・異色 3"
+ *  ["太陽果．徽章","雪人．徽章","章章．異色徽章"] → "徽章：太陽果、雪人／異色徽章：章章"
+ */
 function summarizeNames(names) {
+  if (names.length && names.every(function (n) { return splitName(n)[1]; })) {
+    const order = [];
+    const by = {};
+    names.forEach(function (n) {
+      const parts = splitName(n);
+      if (!by[parts[1]]) {
+        by[parts[1]] = [];
+        order.push(parts[1]);
+      }
+      by[parts[1]].push(parts[0]);
+    });
+    return order.map(function (item) { return item + '：' + by[item].join('、'); }).join('／');
+  }
   const groups = [];
   const map = {};
   names.forEach(function (name) {

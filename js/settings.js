@@ -37,17 +37,17 @@ function renderSettings() {
     '<p class="muted">載入範例或重設會取代全部資料（商品、場次、銷售），請先備份。</p></div>' +
 
     '<div class="card"><h2 class="pill">關於</h2>' +
-    '<p class="muted">risuchill 擺攤記帳 v2.1・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
+    '<p class="muted">risuchill 擺攤記帳 v5・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
 }
 
 function csvText() {
-  const rows = [['場次', '時間', '訂單編號', '商品', '款式', '數量', '單價', '分攤金額', '是否贈品', '折扣備註']];
+  const rows = [['場次', '時間', '訂單編號', '商品', '款式', '數量', '單價', '分攤金額', '是否贈品', '折扣備註', '修改時間']];
   S.data.orders.forEach(function (o) {
     const ev = eventById(o.eventId);
     o.items.forEach(function (i) {
       let note = '';
       if (i.type === 'set') {
-        note = '含：' + (i.styleNames && i.styleNames.length ? i.styleNames : (i.styleIds || []).map(styleLabel)).join('、');
+        note = '含：' + itemSetStyleNames(i).join('、');
       } else {
         const b = (o.bundles || []).find(function (x) { return x.productId === i.productId; });
         note = b && !i.free ? b.detail : '';
@@ -57,8 +57,8 @@ function csvText() {
       rows.push([
         ev ? ev.name : '', fmtTime(o.time), o.id,
         i.type === 'set' ? '徽章8入組' : i.productName,
-        i.type === 'set' ? i.setName : i.styleName,
-        i.qty, i.unitPrice, i.amount, i.free ? '是' : '否', note
+        i.type === 'set' ? itemSetName(i) : itemStyleName(i),
+        i.qty, i.unitPrice, i.amount, i.free ? '是' : '否', note, o.editedAt ? fmtTime(o.editedAt) : ''
       ]);
     });
   });
@@ -78,6 +78,7 @@ async function replaceData(next, message) {
   S.cart = emptyCart();
   S.draft = null;
   S.editingSet = null;
+  S.editing = null;
   S.statsEventId = '';
   S.sellTab = S.data.products[0] ? S.data.products[0].id : 'sets';
   save();
