@@ -13,7 +13,31 @@ function renderHeader() {
     '<div class="ribbon"><b>' + esc(top) + '</b>' + (bottom ? '<span><i class="dot"></i>' + esc(bottom) + '<i class="dot"></i></span>' : '') + '</div>' +
     '<div class="hdr-event">' + esc(s.event) + '</div>' +
     '<div class="hdr-brand">' + ICONS.flower + '<span>' + esc(s.brand) + '</span></div>' +
+    syncChipHtml() +
     '</div>';
+}
+
+/** 頁首的雲端同步狀態（已同步／同步中／離線，稍後同步／未登入）。同步模組沒載入時不顯示。點一下到「設定 > 雲端同步」。 */
+function syncChipHtml(st) {
+  if (!Sync) return '';
+  st = st || Sync.status();
+  return '<button type="button" id="sync-chip" class="sync-chip ' + st.state + '" data-act="sync-open" aria-label="雲端同步：' + esc(st.text) + '">' +
+    '<i class="sync-dot"></i><span>' + esc(st.text) + '</span></button>';
+}
+
+/** 同步狀態改變：只換頁首的小標籤和設定頁的「雲端同步」卡片，不重畫整頁。 */
+function updateSyncUi(st) {
+  if (!Sync) return;
+  st = st || Sync.status();
+  const chip = document.getElementById('sync-chip');
+  if (chip) chip.outerHTML = syncChipHtml(st);
+  const card = document.getElementById('sync-card');
+  if (!card) return;
+  if (card.dataset.signed !== String(st.signedIn)) card.outerHTML = syncCardHtml(st);
+  else {
+    const box = document.getElementById('sync-status');
+    if (box) box.innerHTML = syncStatusHtml(st);
+  }
 }
 
 function renderNav() {
@@ -56,6 +80,18 @@ document.addEventListener('scroll', function (ev) {
   if (ev.target.classList && ev.target.classList.contains('order-scroll')) updateOrderOverflow();
 }, true);
 window.addEventListener('resize', updateOrderOverflow);
+
+ACTIONS['sync-open'] = function () {
+  S.view = 'settings';
+  const url = new URL(location.href);
+  url.searchParams.set('view', S.view);
+  url.searchParams.delete('demo');
+  history.replaceState(null, '', url);
+  render();
+  const card = document.getElementById('sync-card');
+  if (card && card.scrollIntoView) card.scrollIntoView({ block: 'start' });
+  else window.scrollTo({ top: 0 });
+};
 
 ACTIONS.go = function (el) {
   S.view = el.dataset.view;
@@ -164,8 +200,10 @@ function mirror2FixMessage(fix) {
 /* 啟動 */
 (async function start() {
   let loaded = { restored: false };
+  let loadedOk = false;
   try {
     loaded = await load();
+    loadedOk = true;
   } catch (err) {
     console.error(err);
     if (!S.data) S.data = StallData.defaults();   // 不寫入，避免蓋掉任何既有資料
@@ -196,6 +234,9 @@ function mirror2FixMessage(fix) {
     if (loaded.postcardFix && loaded.postcardFix.applied && loaded.postcardFix.changed.length) await alertBox('已修正明信片庫存', postcardFixMessage(loaded.postcardFix));
     if (loaded.mirror2Fix && loaded.mirror2Fix.applied && loaded.mirror2Fix.changed.length) await alertBox('已再次修正隨身鏡庫存', mirror2FixMessage(loaded.mirror2Fix));
   })();
+  // 雲端同步（v7）：資料正常載入後才啟動；沒登入時不會有任何網路請求
+  if (loadedOk) initSync();
+  if (Sync) renderHeader();
   // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
   StallStorage.requestPersist().then(function (p) {
     S.safety.persist = p;

@@ -4444,3 +4444,132 @@ body[data-view="settings"] .foot-backup {
   background: var(--pink);
   color: #fff;
 }
+
+/* ---------- v7：雲端同步（頁首狀態標籤、設定頁卡片） ---------- */
+
+.sync-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 14px 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.sync-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--grey);
+}
+
+.sync-chip.synced .sync-dot {
+  background: #3fae6a;
+}
+
+.sync-chip.syncing .sync-dot {
+  background: var(--lav);
+  animation: sync-pulse 1s ease-in-out infinite alternate;
+}
+
+.sync-chip.offline {
+  color: #b85a14;
+}
+
+.sync-chip.offline .sync-dot {
+  background: var(--orange);
+}
+
+.sync-chip.off {
+  color: var(--ink-soft);
+}
+
+@keyframes sync-pulse {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-chip.syncing .sync-dot {
+    animation: none;
+  }
+}
+
+.sync-form {
+  margin: 10px 0 4px;
+}
+
+.sync-form .row-actions {
+  margin-top: 12px;
+}
+
+.sync-error {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--orange-2);
+  color: #b85a14;
+  font-weight: 700;
+}
+
+.sync-card .st-v.wait .st-dot {
+  background: var(--lav);
+}
+
+@media (max-width: 600px) {
+  .hdr-inner {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .hdr-event {
+    grid-column: 2 / span 2;
+  }
+
+  .hdr-brand {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .hdr-brand span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sync-chip {
+    grid-column: 3;
+    grid-row: 2;
+    align-self: start;
+    min-height: 26px;
+    padding: 2px 10px 2px 8px;
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  .sync-dot {
+    width: 8px;
+    height: 8px;
+  }
+}
+
+.sync-form .edit-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}

@@ -1,8 +1,9 @@
 /*
  * sw.js — 離線快取（cache-first）
  * 更新程式時請把 CACHE 版本號加 1，舊快取會在 activate 時刪除。
+ * 只快取同網域的 GET；POST 與其他網域（Supabase 雲端同步）完全不經過這裡。
  */
-const CACHE = 'stall-tracker-v6.3';
+const CACHE = 'stall-tracker-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +12,8 @@ const ASSETS = [
   './inventory.js',
   './data.js',
   './storage.js',
+  './sync-config.js',
+  './sync.js',
   './js/util.js',
   './js/sell.js',
   './js/summary.js',
@@ -109,7 +112,8 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
+  // 只處理同網域的 GET。雲端同步（supabase.co）的請求一律不攔截、不快取，直接走網路。
+  if (url.origin !== self.location.origin || /(^|\.)supabase\.(co|in|net)$/.test(url.hostname)) return;
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;

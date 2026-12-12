@@ -115,6 +115,90 @@ async function load() {
   return r;
 }
 
+/* ---------- 雲端同步（v7） ---------- */
+
+/**
+ * 同步器。sync.js／sync-config.js 沒載入、或還沒呼叫 initSync() 時是 null：
+ * 這時沒有任何網路請求，所有行為和 v6.3 完全相同。用到的地方都要先檢查 Sync。
+ */
+let Sync = null;
+let syncRenderWaiting = false;
+
+/** 套用雲端合併後的資料：存檔（reason 'cloud-pull'）並安全地重畫。購物車、修改中的訂單草稿都留著。 */
+function applyCloudData(next) {
+  S.data = next;
+  try {
+    const ids = new Set(allStyleIds());
+    ['styles', 'gifts'].forEach(function (k) {
+      Object.keys(S.cart[k] || {}).forEach(function (id) { if (!ids.has(id)) delete S.cart[k][id]; });
+    });
+    Object.keys(S.cart.sets || {}).forEach(function (id) { if (!setById(id)) delete S.cart.sets[id]; });
+    if (S.editing && !S.data.orders.some(function (o) { return o.id === S.editing.orderId; })) S.editing = null;
+    if (S.statsEventId && !eventById(S.statsEventId)) S.statsEventId = '';
+    if (S.sellTab !== 'sets' && S.sellTab !== 'freebies' && !productById(S.sellTab)) {
+      S.sellTab = shownProducts()[0] ? shownProducts()[0].id : 'sets';
+    }
+  } catch (err) { console.error(err); }
+  const r = Store.save(S.data, 'cloud-pull');
+  if (!r.ok) toast(r.mirrored ? '這台裝置的主要儲存空間寫入失敗，已存到備份儲存。請到「設定」備份資料' : '儲存失敗：裝置空間可能不足，請先備份資料');
+  renderAfterSync();
+}
+
+/** 正在輸入欄位（改庫存數字、打字）時先不重畫，等離開欄位再畫，避免打到一半的字被清掉。 */
+function renderAfterSync() {
+  const el = document.activeElement;
+  const typing = !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.type !== 'checkbox' && !el.closest('.modal-wrap');
+  if (!typing) {
+    try { render(); } catch (err) { console.error(err); }
+    return;
+  }
+  if (syncRenderWaiting) return;
+  syncRenderWaiting = true;
+  el.addEventListener('blur', function () {
+    setTimeout(function () {
+      syncRenderWaiting = false;
+      renderAfterSync();
+    }, 300);
+  }, { once: true });
+}
+
+/** 啟動雲端同步（只在資料正常載入後呼叫）。任何錯誤都只會讓同步停用，不影響 App。 */
+function initSync() {
+  try {
+    if (!window.StallSync || !window.STALL_SYNC_CONFIG || typeof window.fetch !== 'function') return;
+    let storage = null;
+    try { storage = window.localStorage; } catch (err) { storage = null; }
+    if (!storage) return;
+    const sync = StallSync.create({
+      config: window.STALL_SYNC_CONFIG,
+      storage: storage,
+      getData: function () { return S.data; },
+      applyData: applyCloudData,
+      saveData: save,
+      validate: StallData.validate,
+      snapshot: function (data, label) { return Store.snapshotNow(data, label); },
+      store: Store,
+      uid: StallData.uid,
+      onChange: function (st) { if (typeof updateSyncUi === 'function') updateSyncUi(st); },
+      onMerge: function (m) {
+        alertBox('雲端同步', m.text + '。' +
+          (m.ended && m.ended.length ? '\n\n雲端已經有進行中的場次，這台原本進行中的「' + m.ended.join('、') + '」已標成已結束（訂單都保留）。' : ''));
+      }
+    });
+    if (!sync.enabled) return;
+    Sync = sync;
+    Sync.start({ window: window, document: document });
+  } catch (err) {
+    console.error(err);
+    Sync = null;
+  }
+}
+
+/** 已登入雲端同步時，在「取代全部資料」的確認框多加一句提醒。 */
+function syncWarning() {
+  return Sync && Sync.isSignedIn() ? '\n\n注意：這台已登入雲端同步，這個變更也會同步到其他已登入的裝置。' : '';
+}
+
 // 離開或切到背景時，把還在等待合併的快照馬上寫入
 window.addEventListener('pagehide', function () { Store.flush(); });
 document.addEventListener('visibilitychange', function () { if (document.hidden) Store.flush(); });

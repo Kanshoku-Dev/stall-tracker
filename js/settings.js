@@ -7,7 +7,7 @@ function renderSettings() {
   const s = S.data.settings;
   const g = s.freeGift;
   return '<div class="card safety-card"><h2 class="pill">資料安全</h2>' +
-    '<p>資料存在這台裝置的瀏覽器裡（主要儲存＋備份儲存兩份），不會自動同步到別的裝置。<b>每天收攤請按「備份」另存一份檔案。</b></p>' +
+    '<p>資料存在這台裝置的瀏覽器裡（主要儲存＋備份儲存兩份）' + (Sync ? '；登入下面的「雲端同步」才會同步到別的裝置。' : '，不會自動同步到別的裝置。') + '<b>每天收攤請按「備份」另存一份檔案。</b></p>' +
     '<div id="safety-status" class="safety-status">' + safetyStatusHtml() + '</div>' +
     '<div class="row-actions backup-actions">' +
     '<button class="btn primary backup-btn" data-act="backup">' + ICONS.down + '備份（匯出 JSON 檔）</button>' +
@@ -15,6 +15,8 @@ function renderSettings() {
     '<button class="btn" data-act="csv">匯出 CSV（全部場次）</button>' +
     '</div>' +
     '<p class="muted">iPhone／iPad 按「備份」會跳出分享選單，可以「儲存到檔案」（iCloud 雲碟）或 AirDrop；其他裝置直接下載。匯入備份會取代目前全部資料（匯入前會自動留一筆快照）。</p></div>' +
+
+    syncCardHtml() +
 
     '<div class="card snap-card"><h2 class="pill">自動快照</h2>' +
     '<p class="muted">每次資料有變更，幾秒後自動留一筆快照在這台裝置的備份儲存：保留最近 ' + StallStorage.KEEP_RECENT + ' 筆，另外最近 ' + StallStorage.KEEP_HOURS + ' 小時每小時保留 1 筆。誤刪、誤改時可以還原到任何一筆。</p>' +
@@ -45,8 +47,62 @@ function renderSettings() {
     '<p class="muted">載入範例或重設會取代全部資料（商品、場次、銷售），請先備份；執行前也會自動留一筆快照。</p></div>' +
 
     '<div class="card"><h2 class="pill">關於</h2>' +
-    '<p class="muted">risuchill 擺攤記帳 v6・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
+    '<p class="muted">risuchill 擺攤記帳 v7・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
 }
+
+/* ---------- 雲端同步（v7）：同步模組沒載入時整張卡片不顯示 ---------- */
+
+function syncClock(ms) {
+  if (!ms) return '還沒同步過';
+  const d = new Date(ms);
+  const pad = function (n) { return String(n).padStart(2, '0'); };
+  return pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
+function syncStatusHtml(st) {
+  st = st || Sync.status();
+  const cls = st.state === 'synced' ? 'ok' : (st.state === 'offline' ? 'warn' : 'wait');
+  const rows = [
+    ['帳號', ['', st.email || '已登入']],
+    ['狀態', [cls, st.text]],
+    ['上次同步時間', ['', syncClock(st.lastSyncAt)]],
+    ['還沒上傳', [st.pending ? 'warn' : '', st.pending + ' 筆']]
+  ];
+  if (st.state === 'offline' && st.error) rows.push(['原因', ['', st.error]]);
+  return rows.map(function (r) {
+    return '<div class="st-row"><span class="st-k">' + esc(r[0]) + '</span><span class="st-v ' + r[1][0] + '">' +
+      (r[1][0] ? '<i class="st-dot"></i>' : '') + esc(r[1][1]) + '</span></div>';
+  }).join('');
+}
+
+function syncCardHtml(st) {
+  if (!Sync) return '';
+  st = st || Sync.status();
+  const note = '<p class="muted">資料一樣存在這台 iPad，沒有網路也能照常結帳；恢復連線後會自動補傳。</p>';
+  if (!st.signedIn) {
+    return '<div class="card sync-card" id="sync-card" data-signed="false"><h2 class="pill">雲端同步</h2>' +
+      '<p>登入後，這台裝置的訂單、庫存、商品會自動同步到雲端和其他已登入的裝置。</p>' +
+      '<form id="sync-form" class="sync-form" novalidate><div class="edit-grid">' +
+      '<label>帳號（Email）<input id="sync-email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="' +
+      esc((window.STALL_SYNC_CONFIG && window.STALL_SYNC_CONFIG.ownerEmail) || 'stall-owner@kanshoku.co') + '"></label>' +
+      '<label>密碼<input id="sync-password" type="password" autocomplete="current-password"></label></div>' +
+      '<p id="sync-error" class="sync-error" role="alert" hidden></p>' +
+      '<div class="row-actions"><button type="submit" class="btn primary" id="sync-login-btn" data-act="sync-login">登入</button></div></form>' +
+      note + '<p class="muted">不開放註冊，只有攤主的帳號可以登入。第一次登入會先留一筆快照，再把這台的資料和雲端合併（不會清空任何一邊）。</p></div>';
+  }
+  return '<div class="card sync-card" id="sync-card" data-signed="true"><h2 class="pill">雲端同步</h2>' +
+    '<div id="sync-status" class="safety-status">' + syncStatusHtml(st) + '</div>' +
+    '<div class="row-actions"><button class="btn primary" data-act="sync-now">立即同步</button>' +
+    '<button class="btn" data-act="sync-logout">登出</button></div>' + note + '</div>';
+}
+
+let syncLoginBusy = false;
+
+document.addEventListener('submit', function (ev) {
+  if (!ev.target || ev.target.id !== 'sync-form') return;
+  ev.preventDefault();                       // 在密碼欄按 Enter
+  Promise.resolve(ACTIONS['sync-login']()).catch(function (err) { console.error(err); });
+});
 
 /* ---------- 資料安全：狀態與快照清單（非同步取得後只更新這兩塊，不重畫整頁，輸入中的欄位不受影響） ---------- */
 
@@ -179,6 +235,66 @@ async function replaceData(next, message) {
 }
 
 Object.assign(ACTIONS, {
+  'sync-login': async function () {
+    if (!Sync || syncLoginBusy) return;
+    const email = document.getElementById('sync-email');
+    const pw = document.getElementById('sync-password');
+    if (!email || !pw) return;
+    const showError = function (msg) {
+      const box = document.getElementById('sync-error');
+      if (box) {
+        box.textContent = msg;
+        box.hidden = !msg;
+      }
+    };
+    showError('');
+    const btn = document.getElementById('sync-login-btn');
+    syncLoginBusy = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '登入中…';
+    }
+    let r;
+    try {
+      r = await Sync.signIn(email.value, pw.value);
+    } catch (err) {
+      r = { ok: false, error: '登入失敗，請再試一次。' };
+    } finally {
+      syncLoginBusy = false;
+    }
+    if (!r.ok) {
+      const b = document.getElementById('sync-login-btn');
+      if (b) {
+        b.disabled = false;
+        b.textContent = '登入';
+      }
+      showError(r.error || '登入失敗，請再試一次。');
+      return;
+    }
+    updateSyncUi();
+    if (!r.synced) toast('已登入，但目前連不上雲端，稍後會自動同步');
+  },
+
+  'sync-now': async function () {
+    if (!Sync) return;
+    const ok = await Sync.syncNow({ full: true });
+    toast(ok ? '已同步' : '目前連不上雲端，資料都在這台裝置，稍後會自動再試');
+  },
+
+  'sync-logout': async function () {
+    if (!Sync) return;
+    const pending = Sync.status().pending;
+    const ok = await ask({
+      title: '登出雲端同步',
+      message: '登出後本機資料會保留，只是不再同步。' + (pending ? '\n還有 ' + pending + ' 筆變更沒上傳；下次登入時會再和雲端合併。' : ''),
+      ok: '登出', danger: true
+    });
+    if (!ok) return;
+    await Sync.signOut();
+    updateSyncUi();
+    toast('已登出，本機資料都還在');
+  },
+
   csv: function () {
     download('擺攤記帳-' + stamp() + '.csv', csvText(), 'text/csv;charset=utf-8');
     toast('已匯出 CSV');
@@ -269,7 +385,7 @@ Object.assign(ACTIONS, {
       message: '要還原到 ' + (m ? fmtTime(new Date(m.time).toISOString()) : '這筆快照') + ' 的資料嗎？\n' +
         '快照：' + (m ? snapSummary(m) : r.data.orders.length + ' 筆紀錄') + '\n' +
         '目前：' + now.orders + ' 筆訂單・' + money(now.revenue) + '・' + now.events + ' 個場次\n' +
-        '還原會取代目前全部資料；目前的資料會先存成一筆快照（標示「還原前」），可以再還原回來。',
+        '還原會取代目前全部資料；目前的資料會先存成一筆快照（標示「還原前」），可以再還原回來。' + syncWarning(),
       ok: '還原', danger: true
     });
     if (!ok) return;
@@ -278,14 +394,14 @@ Object.assign(ACTIONS, {
   },
 
   'load-demo': async function () {
-    const ok = await ask({ title: '載入範例資料', message: '會用預載商品＋範例銷售取代目前全部資料。確定？', ok: '載入範例', danger: true });
+    const ok = await ask({ title: '載入範例資料', message: '會用預載商品＋範例銷售取代目前全部資料。確定？' + syncWarning(), ok: '載入範例', danger: true });
     if (!ok) return;
     await snapshotBefore('載入範例前');
     await replaceData(StallData.demo(), '已載入範例資料');
   },
 
   reset: async function () {
-    const ok = await ask({ title: '重設為預載商品', message: '會清除所有銷售紀錄與場次，商品回到預載狀態。確定？', ok: '重設', danger: true });
+    const ok = await ask({ title: '重設為預載商品', message: '會清除所有銷售紀錄與場次，商品回到預載狀態。確定？' + syncWarning(), ok: '重設', danger: true });
     if (!ok) return;
     await snapshotBefore('重設前');
     await replaceData(StallData.defaults(), '已重設為預載商品');
@@ -337,7 +453,7 @@ Object.assign(CHANGES, {
       title: '匯入備份',
       message: '備份內容：' + d.products.length + ' 個商品、' + d.badgeSets.length + ' 個徽章組合、' + d.events.length + ' 個場次、' + sm.orders + ' 筆訂單・' + money(sm.revenue) + '。\n' +
         '目前：' + now.events + ' 個場次、' + now.orders + ' 筆訂單・' + money(now.revenue) + '。\n' +
-        '匯入會取代目前全部資料（目前的資料會先存成一筆快照），確定？',
+        '匯入會取代目前全部資料（目前的資料會先存成一筆快照），確定？' + syncWarning(),
       ok: '匯入', danger: true
     });
     if (!ok) return;
