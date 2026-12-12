@@ -125,11 +125,16 @@
   }
 
   /**
-   * v6b：8 款隨身鏡的實際起始庫存（依角色順序：太陽果、雪人、鴉鴉、塗鴉嘰、章章、波萬、小寶、兔球球），合計 145。
-   * 既是新安裝的預設值，也是一次性強制修正（forceMirrorStock）要寫入的數字。
+   * 8 款隨身鏡的實際起始庫存（依角色順序：太陽果、雪人、鴉鴉、塗鴉嘰、章章、波萬、小寶、兔球球）。
+   * v6.3 再次修正後合計 176（v6b 當時是 19／12／18／18／19／24／17／18，合計 145）。
+   * 既是新安裝的預設值，也是一次性強制修正要寫入的數字。兩個標記：
+   *  - MIRROR_STOCK_MIGRATION（v6b，使用者的裝置已經套用過）
+   *  - MIRROR_STOCK_MIGRATION_2（v6.3 再次修正；一定要是新標記，舊標記已經存在的裝置才會再套用一次）
+   * 兩次修正寫入的都是「現在這張表」，所以很舊的資料同時缺兩個標記時，不管順序結果都是新數字。
    */
-  const MIRROR_STOCK = [19, 12, 18, 18, 19, 24, 17, 18];
+  const MIRROR_STOCK = [22, 16, 21, 22, 24, 30, 21, 20];
   const MIRROR_STOCK_MIGRATION = 'mirror-stock-force-2026-12';
+  const MIRROR_STOCK_MIGRATION_2 = 'mirror-stock-2026-12-12b';
 
   /**
    * v6.1：徽章八入組是事先包好的，有自己的庫存（和單顆徽章分開）。
@@ -274,7 +279,7 @@
     const sets = defaultSets();
     return {
       version: 2,
-      migrations: [MIRROR_STOCK_MIGRATION, BADGE_STOCK_MIGRATION, POSTCARD_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
+      migrations: [MIRROR_STOCK_MIGRATION, BADGE_STOCK_MIGRATION, POSTCARD_STOCK_MIGRATION, MIRROR_STOCK_MIGRATION_2],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
       products: products,
       badgeSets: sets,
       events: [{
@@ -582,16 +587,19 @@
    *  - 套用後在 data.migrations 記下 MIRROR_STOCK_MIGRATION；標記已存在就什麼都不做，
    *    所以之後手動改的庫存不會再被蓋掉。
    * 直接修改傳入的 data。
-   * @returns {applied:boolean, changed:[{id,name,stock}], clamped:[{id,name,wanted,sold,stock}]}
+   * marker：要檢查／記下的標記，預設是 v6b 的 MIRROR_STOCK_MIGRATION；v6.3 的再次修正用 forceMirrorStock2。
+   * @returns {applied:boolean, hasEvent:boolean, changed:[{id,name,stock}], clamped:[{id,name,wanted,sold,stock}]}
    */
-  function forceMirrorStock(data) {
-    const result = { applied: false, changed: [], clamped: [] };
-    if (Array.isArray(data.migrations) && data.migrations.indexOf(MIRROR_STOCK_MIGRATION) >= 0) return result;
+  function forceMirrorStock(data, marker) {
+    marker = marker || MIRROR_STOCK_MIGRATION;
+    const result = { applied: false, hasEvent: false, changed: [], clamped: [] };
+    if (Array.isArray(data.migrations) && data.migrations.indexOf(marker) >= 0) return result;
     const Inventory = lib('Inventory', './inventory.js');
     const events = Array.isArray(data.events) ? data.events : [];
     const live = events.filter(function (e) { return e && !e.endedAt; });
     const ev = live.length === 1 && isObj(live[0].stock) ? live[0] : null;
     const used = ev ? Inventory.usageByStyle((data.orders || []).filter(function (o) { return o && o.eventId === ev.id; })) : {};
+    result.hasEvent = !!ev;
     mirrorTargets(data).forEach(function (t) {
       const id = t.style.id;
       t.style.stock = t.stock;
@@ -606,9 +614,18 @@
       }
       result.changed.push({ id: id, name: t.style.name, stock: start });
     });
-    data.migrations = (Array.isArray(data.migrations) ? data.migrations : []).concat([MIRROR_STOCK_MIGRATION]);
+    data.migrations = (Array.isArray(data.migrations) ? data.migrations : []).concat([marker]);
     result.applied = true;
     return result;
+  }
+
+  /**
+   * v6.3 一次性「強制」再次修正：8 款隨身鏡 = 22／16／21／22／24／30／21／20（合計 176）。
+   * 規則和 v6b 的 forceMirrorStock 完全相同，只是用新的標記 MIRROR_STOCK_MIGRATION_2，
+   * 所以已經套用過 v6b 的裝置會再套用這一次（也只有這一次）。
+   */
+  function forceMirrorStock2(data) {
+    return forceMirrorStock(data, MIRROR_STOCK_MIGRATION_2);
   }
 
   /** 徽章款式是原色（'o'）還是異色（'x'）：先看組別，再看名稱，最後才看 id；都看不出來回傳 ''。 */
@@ -823,6 +840,11 @@
     return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(MIRROR_STOCK_MIGRATION) >= 0);
   }
 
+  /** 這份資料（還沒遷移的原始物件）是不是還沒套用過 v6.3 的隨身鏡庫存再次修正。 */
+  function needsMirrorStock2Fix(raw) {
+    return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(MIRROR_STOCK_MIGRATION_2) >= 0);
+  }
+
   function isObj(x) {
     return x && typeof x === 'object' && !Array.isArray(x);
   }
@@ -841,7 +863,9 @@
 
   /**
    * 和 migrate 一樣，另外回傳這次套用的一次性強制修正內容（給開啟 App 時的通知用）。
-   * @returns {data, mirror: forceMirrorStock 的結果, badge: forceBadgeStock 的結果, postcard: forcePostcardStock 的結果}
+   * @returns {data, mirror: forceMirrorStock 的結果, badge: forceBadgeStock 的結果, postcard: forcePostcardStock 的結果,
+   *           mirror2: forceMirrorStock2 的結果}
+   * 順序：v6b 隨身鏡 → v6.1 徽章 → v6.2 明信片 → v6.3 隨身鏡再次修正（最後做，隨身鏡以它為準）。
    */
   function migrateWithReport(input) {
     const data = clone(input);
@@ -892,11 +916,12 @@
     const mirror = forceMirrorStock(data);
     const badge = forceBadgeStock(data);
     const postcard = forcePostcardStock(data);
+    const mirror2 = forceMirrorStock2(data);
     normalizeSetStock(data);
     const s = data.settings;
     const d = defaultSettings();
     Object.keys(d).forEach(function (k) { if (s[k] === undefined) s[k] = clone(d[k]); });
-    return { data: data, mirror: mirror, badge: badge, postcard: postcard };
+    return { data: data, mirror: mirror, badge: badge, postcard: postcard, mirror2: mirror2 };
   }
 
   /**
@@ -963,6 +988,7 @@
     defaults: defaults, defaultProducts: defaultProducts, defaultSets: defaultSets, stockFromDefaults: stockFromDefaults,
     demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate,
     MIRROR_STOCK: MIRROR_STOCK, MIRROR_STOCK_MIGRATION: MIRROR_STOCK_MIGRATION, forceMirrorStock: forceMirrorStock, needsMirrorStockFix: needsMirrorStockFix,
+    MIRROR_STOCK_MIGRATION_2: MIRROR_STOCK_MIGRATION_2, forceMirrorStock2: forceMirrorStock2, needsMirrorStock2Fix: needsMirrorStock2Fix,
     BADGE_SET_STOCK: BADGE_SET_STOCK, BADGE_STOCK: BADGE_STOCK, STICKER_STOCK: STICKER_STOCK, FAN_STOCK: FAN_STOCK, BADGE_STOCK_MIGRATION: BADGE_STOCK_MIGRATION, forceBadgeStock: forceBadgeStock,
     POSTCARD_STOCK: POSTCARD_STOCK, POSTCARD_STOCK_MIGRATION: POSTCARD_STOCK_MIGRATION, forcePostcardStock: forcePostcardStock, needsPostcardStockFix: needsPostcardStockFix,
     needsBadgeStockFix: needsBadgeStockFix, migrateWithReport: migrateWithReport, badgeKind: badgeKind,

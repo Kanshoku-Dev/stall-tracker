@@ -64,6 +64,8 @@ function save() {
  * mirrorFix：這次載入套用了 v6b「隨身鏡起始庫存強制修正」時是 {changed, clamped}，否則 null。
  * badgeFix：這次載入套用了 v6.1「徽章八入組獨立庫存」修正時是 forceBadgeStock 的結果，否則 null。
  * postcardFix：這次載入套用了 v6.2「明信片庫存 55／45」修正時是 forcePostcardStock 的結果，否則 null。
+ * mirror2Fix：這次載入套用了 v6.3「隨身鏡庫存再次修正（合計 176）」時是 forceMirrorStock2 的結果，否則 null。
+ *   同一次載入 v6b 與 v6.3 都套用時（很舊的資料），只回報 mirror2Fix（數字相同，不重複通知）。
  */
 async function load() {
   const params = new URLSearchParams(location.search);
@@ -71,6 +73,7 @@ async function load() {
   r.mirrorFix = null;
   r.badgeFix = null;
   r.postcardFix = null;
+  r.mirror2Fix = null;
   if (r.data) {
     S.data = r.data;
     // 一次性遷移（StallData.validate → migrate）只改了記憶體裡的資料：
@@ -80,8 +83,12 @@ async function load() {
     const mirrorDue = !!before && StallData.needsMirrorStockFix(before) && !StallData.needsMirrorStockFix(S.data);
     const badgeDue = !!before && StallData.needsBadgeStockFix(before) && !StallData.needsBadgeStockFix(S.data);
     const postcardDue = !!before && StallData.needsPostcardStockFix(before) && !StallData.needsPostcardStockFix(S.data);
-    if (mirrorDue || badgeDue || postcardDue) {
-      if (mirrorDue) {
+    const mirror2Due = !!before && StallData.needsMirrorStock2Fix(before) && !StallData.needsMirrorStock2Fix(S.data);
+    if (mirrorDue || badgeDue || postcardDue || mirror2Due) {
+      if (mirror2Due) {
+        try { r.mirror2Fix = StallData.migrateWithReport(before).mirror2; } catch (err) { r.mirror2Fix = null; }
+      }
+      if (mirrorDue && !r.mirror2Fix) {
         const fix = StallData.forceMirrorStock(StallData.clone(before));
         r.mirrorFix = { changed: fix.changed, clamped: fix.clamped };
       }
@@ -93,11 +100,11 @@ async function load() {
       }
       // 同一次開啟套用多個修正時，只留一筆「修正前」快照（內容相同）
       const parts = [];
-      if (mirrorDue) parts.push('隨身鏡');
+      if (mirrorDue || mirror2Due) parts.push('隨身鏡');
       if (badgeDue) parts.push('徽章', '轉印貼', '小透扇');
       if (postcardDue) parts.push('明信片');
       const label = parts.length > 1 ? '庫存修正前（' + parts.join('、') + '）'
-        : (mirrorDue ? '隨身鏡庫存修正前' : (badgeDue ? '徽章八入組庫存修正前（含轉印貼、小透扇）' : '明信片庫存修正前'));
+        : (mirror2Due ? '隨身鏡庫存再次修正前' : (mirrorDue ? '隨身鏡庫存修正前' : (badgeDue ? '徽章八入組庫存修正前（含轉印貼、小透扇）' : '明信片庫存修正前')));
       try { await Store.snapshotNow(before, label); } catch (err) { /* 快照失敗不擋存檔 */ }
       save();
     }

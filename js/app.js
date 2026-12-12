@@ -146,6 +146,21 @@ function postcardFixMessage(fix) {
   return lines.join('\n');
 }
 
+/** v6.3 一次性通知的內容：隨身鏡庫存再次修正（8 款合計 176）。 */
+function mirror2FixMessage(fix) {
+  const lines = ['已把 8 款隨身鏡的' + (fix.hasEvent ? '本場起始庫存與預設庫存' : '預設庫存') + '改成最新的實際數量（只會做這一次）：'];
+  fix.changed.forEach(function (c) { lines.push('・' + c.name.split('．')[0] + ' ' + c.stock + ' 個'); });
+  if (fix.clamped.length) {
+    lines.push('');
+    lines.push('注意：' + fix.clamped.map(function (c) {
+      return c.name + ' 已賣出 ' + c.sold + ' 個，比實際數量 ' + c.wanted + ' 還多，本場起始先設為 ' + c.stock + '（剩餘 0）';
+    }).join('；') + '。請到「商品」確認。');
+  }
+  lines.push('');
+  lines.push('修正前的資料已存成一筆安全快照。之後要再改，請到「商品 > 庫存快改」。');
+  return lines.join('\n');
+}
+
 /* 啟動 */
 (async function start() {
   let loaded = { restored: false };
@@ -179,6 +194,7 @@ function postcardFixMessage(fix) {
     }
     if (loaded.badgeFix && loaded.badgeFix.applied) await alertBox('徽章八入組改為獨立庫存、庫存更新', badgeFixMessage(loaded.badgeFix));
     if (loaded.postcardFix && loaded.postcardFix.applied && loaded.postcardFix.changed.length) await alertBox('已修正明信片庫存', postcardFixMessage(loaded.postcardFix));
+    if (loaded.mirror2Fix && loaded.mirror2Fix.applied && loaded.mirror2Fix.changed.length) await alertBox('已再次修正隨身鏡庫存', mirror2FixMessage(loaded.mirror2Fix));
   })();
   // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
   StallStorage.requestPersist().then(function (p) {
