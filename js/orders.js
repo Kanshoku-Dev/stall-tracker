@@ -167,7 +167,7 @@ function renderOrderEditor() {
   let warn = '';
   if (!pv.ok && pv.error === 'stock') {
     warn = '庫存不足：' + pv.short.map(function (x) {
-      return x.setId ? '組合已不存在' : styleLabel(x.styleId) + ' 需要 ' + x.need + '、可用 ' + x.left;
+      return shortText(x, '、可用 ');
     }).join('；');
   } else if (!pv.ok && pv.error === 'gift') warn = '滿額贈選了 ' + pv.chosen + ' 個，這個金額只能送 ' + pv.allowed + ' 個，請減少贈品。';
   else if (!pv.ok && pv.error === 'empty') warn = '品項都移除了。要整筆取消請按「刪除整筆」。';
@@ -257,7 +257,7 @@ Object.assign(ACTIONS, {
     const pv = editPreview();
     const st = Inventory.setStatus(set, pv.remaining || {}, Inventory.cartUsage(S.editing.draft, S.data.badgeSets), allStyleIds());
     if (!st.ok) {
-      toast(st.missing.length ? '組合含已刪除款式，請先編輯組合' : '組合內有款式庫存不足');
+      toast(st.missing.length ? '組合含已刪除款式，請先編輯組合' : '「' + set.name + '」庫存不足');
       return;
     }
     bump(S.editing.draft.sets, set.id, 1);

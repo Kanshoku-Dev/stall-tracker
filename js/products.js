@@ -19,7 +19,7 @@ function renderProducts() {
           '<p class="muted">剩餘＝起始−已售，所以起始庫存不能低於已售出的數量。要補貨、分開設定預設庫存、改名稱或價格，請切到「商品編輯」。</p>'
         : '<p>目前<b>沒有進行中的場次</b>，這裡改的是<b>預設庫存</b>（開新場次時帶入的數字）。按 <b>−／＋</b> 或直接點數字輸入，改完馬上存檔。</p>') +
       evLine + '</div>' +
-      shownProducts().map(function (p) { return renderStockCard(p, ev, used); }).join('') + hiddenNote();
+      stockCards(ev, used) + hiddenNote();
   }
   return '<div class="card intro-card"><h2 class="pill">商品與款式</h2>' + seg +
     '<p>點商品展開編輯。<b>預設起始庫存</b>是開新場次時帶入的數字；<b>本場起始</b>是這一場實際備貨（不能低於已售出）。' +
@@ -40,7 +40,73 @@ function hiddenNote() {
 
 /* ---------- 庫存快改：每款一列，大按鈕直接改起始庫存 ---------- */
 
-/** 一款的庫存數字：起始（沒有進行中場次時＝預設庫存）、已售、剩餘。 */
+/** 庫存快改的卡片順序：每個商品一張；徽章八入組（獨立庫存）接在小徽章後面，沒有小徽章就放最後。 */
+function stockCards(ev, used) {
+  let html = '';
+  let placed = false;
+  shownProducts().forEach(function (p) {
+    html += renderStockCard(p, ev, used);
+    if (p.id === 'badge') {
+      html += renderSetStockCard(ev, used);
+      placed = true;
+    }
+  });
+  return html + (placed ? '' : renderSetStockCard(ev, used));
+}
+
+/** 庫存快改裡可以改的東西：款式或徽章組合。回傳 {obj:{id,name,stock}, product|null, isSet} 或 null。 */
+function stockTarget(id) {
+  const f = findStyle(id);
+  if (f) return { obj: f.style, product: f.product, isSet: false };
+  const set = setById(id);
+  return set ? { obj: set, product: null, isSet: true } : null;
+}
+
+function setTotalsText(ev, used) {
+  const sets = S.data.badgeSets;
+  let start = 0;
+  let left = 0;
+  sets.forEach(function (set) {
+    const n = stockNumbers(set, ev, used);
+    start += n.start;
+    left += n.left;
+  });
+  return sets.length + ' 種・' + (ev ? '起始共 ' + start + ' 組・剩餘共 ' + left + ' 組' : '預設共 ' + start + ' 組');
+}
+
+/** 一列庫存（款式與徽章組合共用）：縮圖、名稱、已售、剩餘、−／數字／＋。 */
+function stockRow(o, ev, used, img, unit) {
+  const n = stockNumbers(o, ev, used);
+  const label = ev ? '起始庫存' : '預設庫存';
+  return '<div class="stk-row" data-stk="' + esc(o.id) + '">' +
+    '<div class="stk-info">' +
+    (img ? '<img class="thumb tiny style-thumb" src="' + esc(img) + '" alt="" onerror="styleImgFailed(this)">' : '<span class="stk-dot" style="background:' + esc(o.color || '#ffe4ee') + '"></span>') +
+    '<span class="stk-name"><b>' + esc(o.name) + '</b>' +
+    (ev ? '<small class="stk-sold">已售 ' + n.sold + unit + '</small>' : '') + '</span>' +
+    (ev ? '<span class="stk-left ' + leftClass(n.left) + '"><small>剩餘</small><b>' + n.left + '</b></span>' : '') +
+    '</div>' +
+    '<div class="stk-edit"><span class="stk-label">' + label + '</span>' +
+    '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(o.id) + '" data-d="-1" aria-label="' + esc(o.name) + ' ' + label + '減 1"' + (n.start <= n.sold ? ' disabled' : '') + '>' + ICONS.minus + '</button>' +
+    '<input class="stk-in" type="number" inputmode="numeric" pattern="[0-9]*" min="' + n.sold + '" aria-label="' + esc(o.name) + ' ' + label + '" data-change="stk-set" data-sid="' + esc(o.id) + '" value="' + n.start + '">' +
+    '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(o.id) + '" data-d="1" aria-label="' + esc(o.name) + ' ' + label + '加 1">' + ICONS.plus + '</button>' +
+    '</div></div>';
+}
+
+/** 徽章八入組的庫存卡片（v6.1：八入組有自己的庫存，和單顆徽章分開）。 */
+function renderSetStockCard(ev, used) {
+  const sets = S.data.badgeSets;
+  if (!sets.length) return '';
+  const src = productById('badge');
+  const rows = sets.map(function (set) { return stockRow(set, ev, used, StallData.setImg(set), ' 組'); }).join('');
+  return '<div class="card stk-card" data-stk-card="sets">' +
+    '<div class="stk-head"><img class="thumb small" src="' + esc(src ? src.img : 'img/badge.jpg') + '" alt="">' +
+    '<span class="prod-title"><b>徽章 8 入組</b><small class="stk-total">' + esc(setTotalsText(ev, used)) + '</small>' +
+    '<small>事先包好的八入組，自己的庫存；賣 1 組不會扣單顆徽章</small></span>' +
+    (src ? '<button class="btn soft stk-more" data-act="prod-edit" data-pid="' + esc(src.id) + '">管理組合</button>' : '') + '</div>' +
+    '<div class="stk-grid">' + rows + '</div></div>';
+}
+
+/** 一款（或一種徽章組合）的庫存數字：起始（沒有進行中場次時＝預設庫存）、已售、剩餘。 */
 function stockNumbers(s, ev, used) {
   const sold = ev && used[s.id] ? used[s.id].total : 0;
   const start = ev ? (Number(ev.stock[s.id]) || 0) : (Number(s.stock) || 0);
@@ -63,23 +129,7 @@ function leftClass(left) {
 }
 
 function renderStockCard(p, ev, used) {
-  const rows = p.styles.map(function (s) {
-    const n = stockNumbers(s, ev, used);
-    const simg = StallData.styleImg(s);
-    const label = ev ? '起始庫存' : '預設庫存';
-    return '<div class="stk-row" data-stk="' + esc(s.id) + '">' +
-      '<div class="stk-info">' +
-      (simg ? '<img class="thumb tiny style-thumb" src="' + esc(simg) + '" alt="" onerror="styleImgFailed(this)">' : '<span class="stk-dot" style="background:' + esc(s.color || '#ffe4ee') + '"></span>') +
-      '<span class="stk-name"><b>' + esc(s.name) + '</b>' +
-      (ev ? '<small class="stk-sold">已售 ' + n.sold + '</small>' : '') + '</span>' +
-      (ev ? '<span class="stk-left ' + leftClass(n.left) + '"><small>剩餘</small><b>' + n.left + '</b></span>' : '') +
-      '</div>' +
-      '<div class="stk-edit"><span class="stk-label">' + label + '</span>' +
-      '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(s.id) + '" data-d="-1" aria-label="' + esc(s.name) + ' ' + label + '減 1"' + (n.start <= n.sold ? ' disabled' : '') + '>' + ICONS.minus + '</button>' +
-      '<input class="stk-in" type="number" inputmode="numeric" pattern="[0-9]*" min="' + n.sold + '" aria-label="' + esc(s.name) + ' ' + label + '" data-change="stk-set" data-sid="' + esc(s.id) + '" value="' + n.start + '">' +
-      '<button type="button" class="step stk-btn" data-act="stk-step" data-sid="' + esc(s.id) + '" data-d="1" aria-label="' + esc(s.name) + ' ' + label + '加 1">' + ICONS.plus + '</button>' +
-      '</div></div>';
-  }).join('');
+  const rows = p.styles.map(function (s) { return stockRow(s, ev, used, StallData.styleImg(s), ''); }).join('');
   return '<div class="card stk-card" data-stk-card="' + esc(p.id) + '">' +
     '<div class="stk-head"><img class="thumb small" src="' + esc(p.img) + '" alt="">' +
     '<span class="prod-title"><b>' + esc(p.name) + '</b><small class="stk-total">' + esc(stockTotalsText(p, ev, used)) +
@@ -89,36 +139,36 @@ function renderStockCard(p, ev, used) {
 }
 
 /**
- * 庫存快改：把某款的起始庫存設為 n。
+ * 庫存快改：把某款（或某種徽章組合）的起始庫存設為 n。
  * 有進行中的場次：改本場起始庫存＋預設庫存；沒有：只改預設庫存。
  * n 低於已售出數量時不改（剩餘不能變負數）。
  * @returns {ok, start, sold, min}
  */
 function setStartStock(id, n) {
-  const f = findStyle(id);
-  if (!f) return { ok: false };
+  const t = stockTarget(id);
+  if (!t) return { ok: false };
   const ev = currentEvent();
   const sold = styleUsedNow(id);
-  const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(f.style.stock) || 0);
+  const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(t.obj.stock) || 0);
   if (!Number.isFinite(n) || n < sold) return { ok: false, start: cur, sold: sold, min: sold };
   if (ev) ev.stock[id] = n;
-  f.style.stock = n;
-  if (f.product.tentative) delete f.product.tentative;
+  t.obj.stock = n;
+  if (t.product && t.product.tentative) delete t.product.tentative;
   save();
   return { ok: true, start: n, sold: sold, min: sold };
 }
 
 /** 只更新那一列與類別小計（不整頁重畫：連續按 ＋／− 或輸入後直接按按鈕都不會漏掉）。 */
 function refreshStockRow(id) {
-  const f = findStyle(id);
+  const t = stockTarget(id);
   const row = document.querySelector('.stk-row[data-stk="' + CSS.escape(id) + '"]');
-  if (!f || !row) {
+  if (!t || !row) {
     render();
     return;
   }
   const ev = currentEvent();
   const used = ev ? Inventory.usageByStyle(eventOrders(ev)) : {};
-  const n = stockNumbers(f.style, ev, used);
+  const n = stockNumbers(t.obj, ev, used);
   const input = row.querySelector('.stk-in');
   input.value = n.start;
   input.min = n.sold;
@@ -129,10 +179,10 @@ function refreshStockRow(id) {
     left.querySelector('b').textContent = n.left;
   }
   const sold = row.querySelector('.stk-sold');
-  if (sold) sold.textContent = '已售 ' + n.sold;
+  if (sold) sold.textContent = '已售 ' + n.sold + (t.isSet ? ' 組' : '');
   const card = row.closest('.stk-card');
   const total = card && card.querySelector('.stk-total');
-  if (total) total.textContent = stockTotalsText(f.product, ev, used);
+  if (total) total.textContent = t.isSet ? setTotalsText(ev, used) : stockTotalsText(t.product, ev, used);
   row.classList.remove('saved');
   void row.offsetWidth;
   row.classList.add('saved');
@@ -225,17 +275,19 @@ function renderSetManager(p, ev) {
     if (S.editingSet && S.editingSet.id === set.id) return renderSetEditor(p);
     const names = set.styleIds.map(styleLabel);
     const simg = StallData.setImg(set);
+    const nSold = sold[set.id] ? sold[set.id].qty : 0;
+    const start = ev ? (Number(ev.stock[set.id]) || 0) : (Number(set.stock) || 0);
     return '<div class="set-row">' +
       (simg ? '<img class="thumb small set-thumb" src="' + esc(simg) + '" alt="' + esc(set.name) + ' 照片" onerror="styleImgFailed(this)">' : '') +
       '<div class="set-info"><b>' + esc(set.name) + '</b><span class="set-price">' + money(set.price) + '</span>' +
       '<small>' + esc(summarizeNames(names)) + '</small>' +
-      '<small>本場已售 ' + (sold[set.id] ? sold[set.id].qty : 0) + ' 組</small></div>' +
+      '<small>' + (ev ? '本場起始 ' + start + ' 組・已售 ' + nSold + ' 組・剩餘 ' + (start - nSold) + ' 組' : '預設庫存 ' + start + ' 組') + '</small></div>' +
       '<div class="set-acts"><button class="btn soft" data-act="set-edit" data-set="' + esc(set.id) + '">編輯</button>' +
       '<button class="btn danger-soft" data-act="set-del" data-set="' + esc(set.id) + '">刪除</button></div></div>';
   }).join('');
   const creating = S.editingSet && !S.editingSet.id && S.editingSet.productId === p.id;
   return '<div class="set-manager"><h3 class="sub-title">徽章 8 入組（自訂組合）</h3>' +
-    '<p class="muted">每個組合從 ' + p.styles.length + ' 款中挑 8 款（可混搭原色與異色）。賣出 1 組＝每個包含款式各扣 1 個單顆庫存；任一款售完，組合自動停用。組合價格固定，不參與「任選」優惠。</p>' +
+    '<p class="muted">每個組合從 ' + p.styles.length + ' 款中挑 8 款（可混搭原色與異色）。八入組是事先包好的，<b>每種組合有自己的庫存</b>：賣出 1 組只扣這種組合 1 組，不會扣單顆徽章的庫存。庫存數量可以在編輯組合或「庫存快改」修改。組合價格固定，不參與「任選」優惠。</p>' +
     (list || '<p class="muted">還沒有組合。</p>') + (creating ? renderSetEditor(p) : '') +
     (S.editingSet ? '' : '<button class="btn soft" data-act="set-new" data-pid="' + esc(p.id) + '">' + ICONS.plus + ' 新增組合</button>') + '</div>';
 }
@@ -262,6 +314,7 @@ function renderSetEditor(p) {
     '<div class="edit-grid">' +
     field('組合名稱', '<input id="set-name" data-input="set-name" value="' + esc(e.name) + '">') +
     field('價格 NT$', '<input id="set-price" type="number" inputmode="numeric" min="0" data-input="set-price" value="' + e.price + '">') +
+    field('起始庫存（組）', '<input id="set-stock" type="number" inputmode="numeric" pattern="[0-9]*" min="0" data-input="set-stock" value="' + esc(e.stock) + '">') +
     '</div>' +
     '<p class="set-count ' + (n === 8 ? 'ok' : '') + '">已選 <b>' + n + '</b> / 8 款' + (n === 8 ? ' ✓' : (n > 8 ? '（太多了，請取消 ' + (n - 8) + ' 款）' : '（還要選 ' + (8 - n) + ' 款）')) + '</p>' +
     (missing.length ? '<p class="warn">含 ' + missing.length + ' 個已刪除的款式，請取消勾選後重選。<button class="btn soft" data-act="set-drop-missing">移除已刪除款式</button></p>' : '') +
@@ -300,12 +353,12 @@ Object.assign(ACTIONS, {
 
   'stk-step': function (el) {
     const id = el.dataset.sid;
-    const f = findStyle(id);
-    if (!f) return;
+    const t = stockTarget(id);
+    if (!t) return;
     const ev = currentEvent();
-    const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(f.style.stock) || 0);
+    const cur = ev ? (Number(ev.stock[id]) || 0) : (Number(t.obj.stock) || 0);
     const r = setStartStock(id, cur + (el.dataset.d === '-1' ? -1 : 1));
-    if (!r.ok) toast('已售出 ' + r.sold + ' 個，起始庫存不能再少了');
+    if (!r.ok) toast('已售出 ' + r.sold + (t.isSet ? ' 組' : ' 個') + '，起始庫存不能再少了');
     refreshStockRow(id);
   },
 
@@ -456,13 +509,15 @@ Object.assign(ACTIONS, {
   },
 
   'set-new': function (el) {
-    S.editingSet = { id: null, productId: el.dataset.pid, name: '新組合', price: 180, styleIds: [] };
+    S.editingSet = { id: null, productId: el.dataset.pid, name: '新組合', price: 180, stock: 0, styleIds: [] };
     render();
   },
 
   'set-edit': function (el) {
     const set = setById(el.dataset.set);
-    S.editingSet = { id: set.id, productId: set.productId || 'badge', name: set.name, price: set.price, styleIds: set.styleIds.slice() };
+    const ev = currentEvent();
+    S.editingSet = { id: set.id, productId: set.productId || 'badge', name: set.name, price: set.price,
+      stock: ev ? (Number(ev.stock[set.id]) || 0) : (Number(set.stock) || 0), styleIds: set.styleIds.slice() };
     render();
   },
 
@@ -500,13 +555,30 @@ Object.assign(ACTIONS, {
       return;
     }
     const price = toInt(e.price, 0);
+    const rawStock = String(e.stock === undefined || e.stock === null ? '' : e.stock).trim();
+    if (!/^\d+$/.test(rawStock)) {
+      toast('起始庫存請輸入 0 以上的整數');
+      return;
+    }
+    const stock = parseInt(rawStock, 10);
+    const ev = currentEvent();
     if (e.id) {
+      const sold = styleUsedNow(e.id);
+      if (stock < sold) {
+        toast('這種組合已售出 ' + sold + ' 組，起始庫存不能低於 ' + sold);
+        return;
+      }
       const set = setById(e.id);
       set.name = name;
       set.price = price;
       set.styleIds = e.styleIds.slice();
+      set.stock = stock;
+      if (ev) ev.stock[set.id] = stock;
     } else {
-      S.data.badgeSets.push({ id: 'set-' + StallData.uid(), name: name, price: price, productId: e.productId, styleIds: e.styleIds.slice() });
+      // 新組合：獨立庫存，預設庫存與目前場次的起始庫存都用輸入的數字
+      const set = { id: 'set-' + StallData.uid(), name: name, price: price, productId: e.productId, stock: stock, styleIds: e.styleIds.slice() };
+      S.data.badgeSets.push(set);
+      if (ev) ev.stock[set.id] = stock;
     }
     S.editingSet = null;
     save();
@@ -566,7 +638,7 @@ Object.assign(CHANGES, {
     const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
     const r = setStartStock(id, n);
     if (!r.ok && r.start !== undefined) {
-      if (Number.isFinite(n) && n < r.min) alertBox('無法設定', '這款已售出／已發出 ' + r.sold + ' 個，起始庫存不能低於 ' + r.min + '（剩餘不能變成負數）。已改回 ' + r.start + '。');
+      if (Number.isFinite(n) && n < r.min) alertBox('無法設定', '這款已售出／已發出 ' + r.sold + (setById(id) ? ' 組' : ' 個') + '，起始庫存不能低於 ' + r.min + '（剩餘不能變成負數）。已改回 ' + r.start + '。');
       else toast('請輸入 0 以上的整數');
     }
     refreshStockRow(id);
@@ -601,5 +673,6 @@ Object.assign(CHANGES, {
 
 Object.assign(INPUTS, {
   'set-name': function (el) { if (S.editingSet) S.editingSet.name = el.value; },
-  'set-price': function (el) { if (S.editingSet) S.editingSet.price = el.value; }
+  'set-price': function (el) { if (S.editingSet) S.editingSet.price = el.value; },
+  'set-stock': function (el) { if (S.editingSet) S.editingSet.stock = el.value; }
 });

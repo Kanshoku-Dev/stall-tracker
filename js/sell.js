@@ -206,18 +206,19 @@ function renderSetsPanel(ctx) {
   const tiles = sets.map(function (set) {
     const st = Inventory.setStatus(set, ctx.rem, ctx.usage, existing);
     const count = S.cart.sets[set.id] || 0;
+    const soldOut = st.left <= 0;                          // 八入組自己的庫存賣完了
+    const full = !soldOut && st.available <= 0 && !st.missing.length;   // 剩下的都在這筆訂單裡了
     let status;
     if (st.missing.length) status = '<span class="warn">含已刪除款式</span>';
-    else if (st.soldOut.length) {
-      const names = st.soldOut.map(styleLabel);
-      const allZero = st.soldOut.every(function (id) { return (ctx.rem[id] || 0) <= 0; });
-      status = '<span class="warn">' + esc(names.slice(0, 2).join('、') + (names.length > 2 ? ' 等' : '')) + (allZero ? ' 已售完' : ' 已全選') + '</span>';
-    } else status = '可售 ' + st.available + ' 組';
+    else if (soldOut) status = '<span class="stamp">售完</span>';
+    else if (full) status = '已全選';
+    else status = '剩 ' + st.available + ' 組';
     const low = st.ok && st.available <= ctx.low;
     const simg = StallData.setImg(set);
-    return '<button class="tile set-tile ' + (simg ? 'has-img ' : '') + (st.ok ? '' : 'sold') + (low ? ' low' : '') + '" data-act="add-set" data-set="' + esc(set.id) + '"' + (st.ok ? '' : ' disabled') +
-      ' aria-label="' + esc(set.name) + '，' + (st.ok ? '可售 ' + st.available + ' 組' : '不能加入') + '">' +
+    return '<button class="tile set-tile ' + (simg ? 'has-img ' : '') + (st.ok ? '' : (full ? 'full' : 'sold')) + (low ? ' low' : '') + '" data-act="add-set" data-set="' + esc(set.id) + '"' + (st.ok ? '' : ' disabled') +
+      ' aria-label="' + esc(set.name) + '，' + (st.ok ? '剩 ' + st.available + ' 組' : (soldOut ? '售完' : '不能加入')) + '">' +
       (simg ? '<img class="set-img" src="' + esc(simg) + '" alt="" draggable="false" onerror="styleImgFailed(this)">' : '') +
+      '<span class="set-left-chip" aria-hidden="true">' + (st.missing.length ? '不能賣' : (soldOut ? '售完' : (full ? '已全選' : '剩 ' + st.available + ' 組'))) + '</span>' +
       '<strong class="tile-name">' + esc(set.name) + '</strong>' +
       '<span class="set-price">' + money(set.price) + '</span>' +
       '<span class="set-styles">' + esc(summarizeNames(setStyleNames(set))) + '</span>' +
@@ -228,8 +229,9 @@ function renderSetsPanel(ctx) {
     '<div class="cat-head"><img class="thumb" src="' + esc(src ? src.img : 'img/badge.jpg') + '" alt="">' +
     '<div class="cat-info"><h2 class="pill">徽章 8 入組</h2>' +
     '<p class="cat-price">' + money(sets[0] ? sets[0].price : 180) + '<small>／組</small></p>' +
-    '<p class="cat-note">（自訂配款・從單顆徽章庫存扣・不參與任選優惠）</p></div>' +
-    '<div class="cat-side"><button class="btn soft" data-act="go" data-view="products" data-open="badge">管理組合</button></div></div>' +
+    '<p class="cat-note">（事先包好・八入組自己的庫存・不扣單顆徽章・不參與任選優惠）</p></div>' +
+    '<div class="cat-side"><div class="left-box"><small>八入組剩餘</small><b>' +
+    sum(sets, function (set) { return Math.max(0, (ctx.rem[set.id] || 0) - (ctx.usage[set.id] || 0)); }) + '</b></div><button class="btn soft" data-act="go" data-view="products" data-open="badge">管理組合</button></div></div>' +
     '<div class="flower-line" aria-hidden="true"></div>' +
     (tiles ? '<div class="tiles set-tiles">' + tiles + '</div>' : '<p class="muted">還沒有組合，請到「商品」分頁的小徽章底下新增。</p>') +
     '</div>';
@@ -403,6 +405,13 @@ function updateOrderOverflow() {
   order.classList.toggle('has-more', sc.scrollHeight - sc.clientHeight - sc.scrollTop > 8);
 }
 
+/** 庫存不足的一項說明（款式或徽章組合）。sep 例如 '，剩 '、'、可用 '。 */
+function shortText(x, sep) {
+  if (x.missing) return '組合已不存在';
+  if (x.setId) return (setById(x.setId) ? setById(x.setId).name : x.setId) + '：需要 ' + x.need + ' 組' + sep + x.left + ' 組';
+  return styleLabel(x.styleId) + '：需要 ' + x.need + sep + x.left;
+}
+
 /* ---------- 動作 ---------- */
 
 function bump(map, id, delta) {
@@ -471,7 +480,7 @@ Object.assign(ACTIONS, {
     if (!set) return;
     const st = Inventory.setStatus(set, remainingNow(), cartUsage(), allStyleIds());
     if (!st.ok) {
-      toast(st.missing.length ? '組合含已刪除款式，請先編輯組合' : '組合內有款式已售完');
+      toast(st.missing.length ? '組合含已刪除款式，請先編輯組合' : (st.left <= 0 ? '「' + set.name + '」已售完' : '「' + set.name + '」庫存不足，只剩 ' + st.left + ' 組'));
       return;
     }
     bump(S.cart.sets, set.id, 1);
@@ -527,7 +536,7 @@ Object.assign(ACTIONS, {
     const short = Inventory.checkCart(S.cart, S.data.badgeSets, rem);
     if (short.length) {
       await alertBox('庫存不足', short.map(function (x) {
-        return x.setId ? '組合已不存在' : styleLabel(x.styleId) + '：需要 ' + x.need + '，剩 ' + x.left;
+        return shortText(x, '，剩 ');
       }).join('；') + '。請調整訂單。');
       return;
     }

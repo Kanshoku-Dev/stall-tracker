@@ -5,8 +5,10 @@
  * 訂單明細 item 兩種：
  *   單品  {type:'style', productId, styleId, qty, amount, free, gift?}
  *   組合  {type:'set', setId, setName, styleIds:[8 個款式 id 快照], qty, unitPrice, amount}
- * 組合在庫存計算時展開成「每個包含款式各 1 × 數量」。
- * 剩餘 = 本場起始 − 單賣 − 組合展開 − 贈品。
+ * v6.1：徽章八入組是事先包好的，有自己的庫存（和單顆徽章分開）。
+ *   - 起始庫存放在 event.stock[setId]（和款式同一張表，key 是組合 id）；預設值在 badgeSets[].stock。
+ *   - 賣 1 組只扣該組合自己的庫存 1，不再從 8 個組成徽章各扣 1（舊訂單也一樣這樣算）。
+ * 剩餘 = 本場起始 − 已用。款式的已用 = 單賣 + 贈品；組合的已用 = 賣出組數。
  */
 (function (root) {
   'use strict';
@@ -20,10 +22,10 @@
     return item && item.type === 'set';
   }
 
-  /** 一筆明細對各款式的庫存用量：[[styleId, qty], ...] */
+  /** 一筆明細的庫存用量：[[庫存 id, qty]]。單品是款式 id；組合是組合 id（不展開成 8 款）。 */
   function itemUsage(item) {
     const qty = count(item.qty);
-    if (isSet(item)) return (item.styleIds || []).map(function (id) { return [id, qty]; });
+    if (isSet(item)) return item.setId ? [[item.setId, qty]] : [];
     return [[item.styleId, qty]];
   }
 
@@ -31,7 +33,10 @@
     return { single: 0, set: 0, free: 0, gift: 0, total: 0, revenue: 0 };
   }
 
-  /** 每個款式的用量：單賣 single、組合展開 set、無料/贈品 free（其中滿額贈 gift）、合計 total、單賣營收 revenue。 */
+  /**
+   * 每個庫存 id 的用量：單賣 single、無料/贈品 free（其中滿額贈 gift）、合計 total、單賣營收 revenue。
+   * 徽章組合記在「組合 id」底下（set = 賣出組數、total 同），不會算到組成的徽章款式上。
+   */
   function usageByStyle(orders) {
     const map = {};
     function use(id) { return map[id] || (map[id] = emptyUse()); }
@@ -39,11 +44,10 @@
       (order.items || []).forEach(function (item) {
         const qty = count(item.qty);
         if (isSet(item)) {
-          (item.styleIds || []).forEach(function (id) {
-            const u = use(id);
-            u.set += qty;
-            u.total += qty;
-          });
+          if (!item.setId) return;
+          const su = use(item.setId);
+          su.set += qty;
+          su.total += qty;
           return;
         }
         const u = use(item.styleId);
@@ -60,7 +64,7 @@
     return map;
   }
 
-  /** 本場剩餘：{styleId: 起始 − 已用}（只列 event.stock 有的款式與有用量的款式） */
+  /** 本場剩餘：{庫存 id（款式或組合）: 起始 − 已用}（只列 event.stock 有的與有用量的） */
   function remainingMap(event, orders) {
     const used = usageByStyle(orders);
     const stock = (event && event.stock) || {};
@@ -71,8 +75,8 @@
   }
 
   /**
-   * 購物車對各款式的用量（尚未結帳）。
-   * cart = {styles:{styleId:n}, sets:{setId:n}, gifts:{styleId:n}}
+   * 購物車的庫存用量（尚未結帳）：款式 id → 數量、組合 id → 組數（組合不展開）。
+   * cart = {styles:{styleId:n}, sets:{setId:n}, gifts:{styleId:n}}；第二個參數保留相容，不使用。
    */
   function cartUsage(cart, sets) {
     const out = {};
@@ -80,13 +84,7 @@
     cart = cart || {};
     Object.keys(cart.styles || {}).forEach(function (id) { add(id, count(cart.styles[id])); });
     Object.keys(cart.gifts || {}).forEach(function (id) { add(id, count(cart.gifts[id])); });
-    const byId = {};
-    (sets || []).forEach(function (s) { byId[s.id] = s; });
-    Object.keys(cart.sets || {}).forEach(function (setId) {
-      const set = byId[setId];
-      const n = count(cart.sets[setId]);
-      if (set && n) set.styleIds.forEach(function (id) { add(id, n); });
-    });
+    Object.keys(cart.sets || {}).forEach(function (setId) { add(setId, count(cart.sets[setId])); });
     return out;
   }
 
@@ -120,40 +118,47 @@
   }
 
   /**
-   * 徽章組合的可售狀態。
-   * @param set {styleIds}
-   * @param remaining remainingMap 結果
+   * 徽章組合的可售狀態（v6.1：只看組合自己的庫存，不看組成徽章的庫存）。
+   * @param set {id, styleIds}
+   * @param remaining remainingMap 結果（含組合 id）
    * @param usage cartUsage 結果（購物車已選，含此組合本身）
    * @param existingIds 目前仍存在的款式 id 集合（Set 或陣列），可省略
-   * @returns {available: 還能再加入的組數, soldOut:[已售完款式 id], missing:[已刪除款式 id], ok}
+   * @returns {available: 還能再加入的組數, left: 不含購物車的剩餘組數, soldOut:[]（相容用，永遠是空的）, missing:[已刪除款式 id], ok}
    */
   function setStatus(set, remaining, usage, existingIds) {
     const exists = existingIds ? new Set(existingIds) : null;
     const ids = (set && set.styleIds) || [];
     const missing = exists ? ids.filter(function (id) { return !exists.has(id); }) : [];
-    let available = ids.length ? Infinity : 0;
-    const soldOut = [];
-    ids.forEach(function (id) {
-      const left = availableStyle(id, remaining, usage);
-      if (left < 1) soldOut.push(id);
-      available = Math.min(available, left);
-    });
+    const left = set ? Math.max(0, (remaining && remaining[set.id]) || 0) : 0;
+    let available = set ? availableStyle(set.id, remaining || {}, usage) : 0;
     if (missing.length || ids.length !== 8) available = 0;
-    return { available: available === Infinity ? 0 : available, soldOut: soldOut, missing: missing, ok: available >= 1 && !missing.length };
+    return { available: available, left: left, soldOut: [], missing: missing, ok: available >= 1 && !missing.length };
   }
 
-  /** 結帳前檢查：回傳不足的款式 [{styleId, need, left}]；空陣列代表可結帳。 */
+  /**
+   * 結帳前檢查：回傳不足的項目；空陣列代表可結帳。
+   *  款式 {styleId, need, left}；組合 {setId, need, left}；組合已不存在 {setId, need, left:0, missing:true}。
+   */
   function checkCart(cart, sets, remaining) {
     const usage = cartUsage(cart, sets);
     const short = [];
+    const byId = {};
+    (sets || []).forEach(function (s) { byId[s.id] = s; });
+    const inSets = {};
+    Object.keys((cart && cart.sets) || {}).forEach(function (setId) { if (count(cart.sets[setId])) inSets[setId] = true; });
     Object.keys(usage).forEach(function (id) {
+      if (inSets[id] && !(cart.styles && count(cart.styles[id])) && !(cart.gifts && count(cart.gifts[id]))) return;
       const left = remaining[id] || 0;
       if (usage[id] > left) short.push({ styleId: id, need: usage[id], left: Math.max(0, left) });
     });
-    const byId = {};
-    (sets || []).forEach(function (s) { byId[s.id] = s; });
-    Object.keys((cart && cart.sets) || {}).forEach(function (setId) {
-      if (count(cart.sets[setId]) && !byId[setId]) short.push({ setId: setId, need: count(cart.sets[setId]), left: 0 });
+    Object.keys(inSets).forEach(function (setId) {
+      const need = count(cart.sets[setId]);
+      if (!byId[setId]) {
+        short.push({ setId: setId, need: need, left: 0, missing: true });
+        return;
+      }
+      const left = remaining[setId] || 0;
+      if (need > left) short.push({ setId: setId, need: need, left: Math.max(0, left) });
     });
     return short;
   }
@@ -163,7 +168,7 @@
    * @returns {orderCount, revenue, unitsSold, setsSold, freeQty, giftQty, byStyle, byProduct, bySet, hours}
    *  - unitsSold：付費單品件數（不含組合）
    *  - setsSold：組合組數
-   *  - byStyle[id]：{single, set, free, gift, total, revenue(只算單賣)}
+   *  - byStyle[id]：{single, set, free, gift, total, revenue(只算單賣)}；款式的 set 永遠是 0，組合的用量記在組合 id 底下
    *  - bySet[setId]：{name, qty, revenue, styleIds, styleNames}
    *  - byProduct[pid]：{name, qty(付費單品), revenue(單品), free}
    */

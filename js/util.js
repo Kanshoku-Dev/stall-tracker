@@ -62,21 +62,32 @@ function save() {
 /**
  * 讀檔（非同步）：localStorage 空的或損毀時會從 IndexedDB 還原。回傳 {restored, source, idb, mirrorFix}。
  * mirrorFix：這次載入套用了 v6b「隨身鏡起始庫存強制修正」時是 {changed, clamped}，否則 null。
+ * badgeFix：這次載入套用了 v6.1「徽章八入組獨立庫存」修正時是 forceBadgeStock 的結果，否則 null。
  */
 async function load() {
   const params = new URLSearchParams(location.search);
   const r = await Store.load();
   r.mirrorFix = null;
+  r.badgeFix = null;
   if (r.data) {
     S.data = r.data;
     // 一次性遷移（StallData.validate → migrate）只改了記憶體裡的資料：
     // 先把修正前的原始資料留一筆安全快照，再馬上存檔，讓「已套用」標記落地。
     let before = null;
     try { before = JSON.parse(window.localStorage.getItem(StallData.STORAGE_KEY)); } catch (err) { before = null; }
-    if (before && StallData.needsMirrorStockFix(before) && !StallData.needsMirrorStockFix(S.data)) {
-      const fix = StallData.forceMirrorStock(StallData.clone(before));
-      r.mirrorFix = { changed: fix.changed, clamped: fix.clamped };
-      try { await Store.snapshotNow(before, '隨身鏡庫存修正前'); } catch (err) { /* 快照失敗不擋存檔 */ }
+    const mirrorDue = !!before && StallData.needsMirrorStockFix(before) && !StallData.needsMirrorStockFix(S.data);
+    const badgeDue = !!before && StallData.needsBadgeStockFix(before) && !StallData.needsBadgeStockFix(S.data);
+    if (mirrorDue || badgeDue) {
+      if (mirrorDue) {
+        const fix = StallData.forceMirrorStock(StallData.clone(before));
+        r.mirrorFix = { changed: fix.changed, clamped: fix.clamped };
+      }
+      if (badgeDue) {
+        try { r.badgeFix = StallData.migrateWithReport(before).badge; } catch (err) { r.badgeFix = null; }
+      }
+      // 同一次開啟兩個修正都套用時，只留一筆「修正前」快照（內容相同）
+      const label = mirrorDue && badgeDue ? '庫存修正前（隨身鏡、徽章、轉印貼、小透扇）' : (mirrorDue ? '隨身鏡庫存修正前' : '徽章八入組庫存修正前（含轉印貼、小透扇）');
+      try { await Store.snapshotNow(before, label); } catch (err) { /* 快照失敗不擋存檔 */ }
       save();
     }
     return r;
@@ -145,7 +156,7 @@ function setSourceProduct(set) {
   return productById((set && set.productId) || 'badge') || productById('badge');
 }
 
-/** 本場剩餘庫存 {styleId: n} */
+/** 本場剩餘庫存 {款式 id 或徽章組合 id: n} */
 function remainingNow() {
   const ev = currentEvent();
   return ev ? Inventory.remainingMap(ev, eventOrders(ev)) : {};

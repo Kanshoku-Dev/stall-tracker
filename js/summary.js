@@ -4,7 +4,7 @@
  * 統計口徑：
  * - 總營收 = 各訂單應付金額合計（含徽章組合）。
  * - 單品件數 = 付費單品數量（不含組合、不含贈品）；組合組數另列。
- * - 款式「售出」= 單賣 + 隨組合帶出；款式營收只算單賣，組合營收只算在組合本身。
+ * - v6.1：徽章八入組有自己的庫存。款式「售出」只算單賣（不含八入組裡的徽章）；組合的售出、營收、剩餘列在「組合銷售」。
  */
 'use strict';
 
@@ -79,6 +79,8 @@ function renderSummary() {
   const tracked = catalog.filter(function (p) { return !p.hidden; }).reduce(function (a, p) { return a.concat(p.styles.filter(function (s) { return s.id in ev.stock; })); }, []);
   const remainingTotal = sum(tracked, function (s) { return leftOf(s.id); });
   const startTotal = sum(tracked, function (s) { return startOf(s.id); });
+  const setsTracked = S.data.badgeSets.filter(function (s) { return s.id in ev.stock; });
+  const setsLeft = sum(setsTracked, function (s) { return leftOf(s.id); });
 
   const select = '<div class="stats-top"><label class="stats-label" for="stats-event">查看場次</label>' +
     '<select id="stats-event" data-change="stats-event">' + S.data.events.slice().reverse().map(function (e) {
@@ -89,9 +91,9 @@ function renderSummary() {
     ['總營收', money(st.revenue), ''],
     ['訂單筆數', st.orderCount + ' 筆', ''],
     ['單品件數', st.unitsSold + ' 件', '付費單品，不含組合'],
-    ['組合組數', st.setsSold + ' 組', '徽章8入組（每組 8 顆）'],
+    ['組合組數', st.setsSold + ' 組', '徽章8入組（每組 8 顆，獨立庫存）'],
     ['贈品發出', st.freeQty + ' 件', '無料 ' + (st.freeQty - st.giftQty) + '・滿額贈 ' + st.giftQty],
-    ['剩餘庫存', remainingTotal + ' 件', '起始 ' + startTotal + ' 件']
+    ['剩餘庫存', remainingTotal + ' 件', '起始 ' + startTotal + ' 件' + (setsTracked.length ? '・另有八入組剩 ' + setsLeft + ' 組' : '')]
   ].map(function (m) {
     return '<div class="metric"><small>' + m[0] + '</small><strong>' + m[1] + '</strong>' + (m[2] ? '<em>' + m[2] + '</em>' : '') + '</div>';
   }).join('');
@@ -105,9 +107,9 @@ function renderSummary() {
     '<div class="card"><h2 class="pill">每小時營收</h2>' + hourChart(st) + '</div>' +
     '<div class="card"><h2 class="pill">熱賣排行</h2>' + ranking(st, catalog) + '</div>' +
     '<div class="card"><h2 class="pill">商品別明細</h2>' +
-    '<p class="muted">點商品展開看每個款式（包含還沒賣出的）。款式的「售出」含隨組合帶出的數量；營收只算單賣，組合營收列在下方「組合銷售」。</p>' +
+    '<p class="muted">點商品展開看每個款式（包含還沒賣出的）。徽章八入組是事先包好的、有自己的庫存，不算在單顆徽章的售出與剩餘裡，列在下方「組合銷售」。</p>' +
     productTable(catalog.filter(function (p) { return p.kind !== 'freebie'; }), st, startOf, leftOf) + '</div>' +
-    '<div class="card"><h2 class="pill">組合銷售</h2>' + setTable(st) + '</div>' +
+    '<div class="card"><h2 class="pill">組合銷售</h2>' + setTable(st, ev, rem) + '</div>' +
     '<div class="card"><h2 class="pill">贈品（無料）</h2>' + freebieTable(catalog, st, startOf, leftOf) + '</div>';
 }
 
@@ -165,7 +167,7 @@ function ranking(st, catalog) {
     '<div class="seg" role="group" aria-label="排行層級">' +
     '<button class="' + (S.rankLevel === 'product' ? 'active' : '') + '" data-act="rank-level" data-v="product">商品別</button>' +
     '<button class="' + (S.rankLevel === 'style' ? 'active' : '') + '" data-act="rank-level" data-v="style">款式別</button></div></div>';
-  const note = S.rankLevel === 'style' ? '<p class="muted">款式數量含隨組合帶出；款式營收只算單賣，組合另列一項。</p>' : '';
+  const note = S.rankLevel === 'style' ? '<p class="muted">款式數量與營收只算單賣；徽章八入組另列一項。</p>' : '';
   const list = top.map(function (x, i) {
     return '<div class="rank-row"><span class="rank-no">' + (i + 1) + '</span>' +
       '<div class="rank-main"><div class="rank-name">' + esc(x.name) + (x.note ? '<small>' + esc(x.note) + '</small>' : '') + '</div>' +
@@ -207,21 +209,32 @@ function productTable(products, st, startOf, leftOf) {
   }).join('') + '</div>';
 }
 
-function setTable(st) {
+function setTable(st, ev, rem) {
   const ids = S.data.badgeSets.map(function (s) { return s.id; });
   Object.keys(st.bySet).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
   if (!ids.length) return '<p class="muted">沒有組合</p>';
+  let leftSum = 0;
+  let startSum = 0;
+  let anyStock = false;
   const rows = ids.map(function (id) {
     const live = setById(id);
     const x = st.bySet[id] || { qty: 0, revenue: 0, styleIds: live ? live.styleIds : [], styleNames: [] };
     const archived = S.data.archive.sets[id];
     const name = live ? live.name : (x.name || (archived && archived.name) || id) + '（已刪除）';
     const names = live ? live.styleIds.map(styleLabel) : (x.styleNames.length ? x.styleNames : x.styleIds.map(styleLabel));
+    // 這個場次有記錄八入組庫存（v6.1 之後）才顯示剩餘／起始；以前的場次顯示「—」
+    const has = !!ev && id in (ev.stock || {});
+    const left = has ? Math.max(0, rem[id] || 0) : 0;
+    if (has) { leftSum += left; startSum += Number(ev.stock[id]) || 0; anyStock = true; }
     return '<tr class="' + (x.qty ? '' : 'unsold') + '"><td>' + esc(name) + '<small>' + esc(summarizeNames(names)) + '</small></td>' +
-      '<td class="num"><b>' + x.qty + '</b> 組</td><td class="num">' + money(x.revenue) + '</td><td class="num">' + (x.qty * 8) + ' 顆</td></tr>';
+      '<td class="num"><b>' + x.qty + '</b> 組</td><td class="num">' + money(x.revenue) + '</td>' +
+      (has ? '<td class="num ' + (left <= 0 ? 'zero' : (left <= S.data.settings.low ? 'lowtxt' : '')) + '">' + left + ' 組</td><td class="num">' + (Number(ev.stock[id]) || 0) + ' 組</td>'
+        : '<td class="num">—</td><td class="num">—</td>') + '</tr>';
   }).join('');
-  return '<div class="table-wrap"><table class="detail-table"><thead><tr><th>組合</th><th>售出</th><th>營收</th><th>帶出徽章</th></tr></thead><tbody>' + rows +
-    '</tbody><tfoot><tr><td>合計</td><td class="num"><b>' + st.setsSold + '</b> 組</td><td class="num">' + money(sum(Object.values(st.bySet), function (s) { return s.revenue; })) + '</td><td class="num">' + (st.setsSold * 8) + ' 顆</td></tr></tfoot></table></div>';
+  return '<p class="muted">八入組是事先包好的，庫存和單顆徽章分開計算。</p>' +
+    '<div class="table-wrap"><table class="detail-table"><thead><tr><th>組合</th><th>售出</th><th>營收</th><th>剩餘</th><th>起始</th></tr></thead><tbody>' + rows +
+    '</tbody><tfoot><tr><td>合計</td><td class="num"><b>' + st.setsSold + '</b> 組</td><td class="num">' + money(sum(Object.values(st.bySet), function (s) { return s.revenue; })) + '</td>' +
+    '<td class="num">' + (anyStock ? leftSum + ' 組' : '—') + '</td><td class="num">' + (anyStock ? startSum + ' 組' : '—') + '</td></tr></tfoot></table></div>';
 }
 
 function freebieTable(catalog, st, startOf, leftOf) {

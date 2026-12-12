@@ -101,6 +101,36 @@ document.addEventListener('input', function (ev) {
   if (fn) fn(el, ev);
 });
 
+/** v6.1 一次性通知的內容：徽章八入組改為獨立庫存、徽章單品／轉印貼／小透扇庫存修正。 */
+function badgeFixMessage(fix) {
+  const where = fix.hasEvent ? '本場起始庫存與預設庫存' : '預設庫存';
+  const lines = ['徽章八入組是事先包好的，現在有自己的庫存：賣 1 組只扣八入組 1 組，不再從 8 款單顆徽章各扣 1（之前賣出的八入組也改成這樣計算）。',
+    '已把' + where + '設成實際數量（只會做這一次）：'];
+  if (fix.sets.length) lines.push('・' + fix.sets.map(function (s) { return s.name + ' ' + s.stock + ' 組'; }).join('、'));
+  const o = fix.singles.filter(function (s) { return s.kind === 'o'; });
+  const x = fix.singles.filter(function (s) { return s.kind === 'x'; });
+  const clampedIds = fix.clamped.map(function (c) { return c.id; });
+  const plain = function (list) { return list.filter(function (s) { return clampedIds.indexOf(s.id) < 0; }).length; };
+  if (o.length) lines.push('・原色徽章單品 ' + o.length + ' 款：每款 ' + StallData.BADGE_STOCK.o + ' 個' + (plain(o) < o.length ? '（下面列出的除外）' : ''));
+  if (x.length) lines.push('・異色徽章單品 ' + x.length + ' 款：每款 ' + StallData.BADGE_STOCK.x + ' 個' + (plain(x) < x.length ? '（下面列出的除外）' : ''));
+  const stickers = fix.stickers || [];
+  const fans = fix.fans || [];
+  if (stickers.length) lines.push('・轉印貼 ' + stickers.length + ' 款：每款 ' + StallData.STICKER_STOCK + ' 張' + (plain(stickers) < stickers.length ? '（下面列出的除外）' : ''));
+  if (fans.length) lines.push('・小透扇 ' + fans.length + ' 款：每款 ' + StallData.FAN_STOCK + ' 個' + (plain(fans) < fans.length ? '（下面列出的除外）' : '') + '（滿額贈也從這裡扣）');
+  if (fix.custom.length) {
+    lines.push('・自訂組合（請自行確認庫存）：' + fix.custom.map(function (s) { return s.name + ' ' + s.stock + ' 組'; }).join('、'));
+  }
+  if (fix.clamped.length) {
+    lines.push('');
+    lines.push('注意：' + fix.clamped.map(function (c) {
+      return c.name + ' 已賣出 ' + c.sold + ' ' + c.unit + '，比實際數量 ' + c.wanted + ' 還多，本場起始先設為 ' + c.stock + '（剩餘 0）';
+    }).join('；') + '。請到「商品」確認。');
+  }
+  lines.push('');
+  lines.push('修正前的資料已存成一筆安全快照。之後要再改，請到「商品 > 庫存快改」。');
+  return lines.join('\n');
+}
+
 /* 啟動 */
 (async function start() {
   let loaded = { restored: false };
@@ -125,13 +155,14 @@ document.addEventListener('input', function (ev) {
     if (loaded.mirrorFix) {
       const fix = loaded.mirrorFix;
       const ev = currentEvent();
-      alertBox('已修正隨身鏡庫存', '已把 8 款隨身鏡的' + (ev ? '本場起始庫存與預設庫存' : '預設庫存') + '改成實際數量（只會做這一次）：\n' +
+      await alertBox('已修正隨身鏡庫存', '已把 8 款隨身鏡的' + (ev ? '本場起始庫存與預設庫存' : '預設庫存') + '改成實際數量（只會做這一次）：\n' +
         fix.changed.map(function (c) { return c.name.split('．')[0] + ' ' + c.stock; }).join('、') +
         (fix.clamped.length ? '\n\n注意：' + fix.clamped.map(function (c) {
           return c.name + ' 已賣出 ' + c.sold + ' 個，比實際數量 ' + c.wanted + ' 還多，本場起始先設為 ' + c.stock + '（剩餘 0）';
         }).join('；') + '。請到「商品」確認。' : '') +
         '\n之後要再改，請到「商品 > 庫存快改」。');
     }
+    if (loaded.badgeFix && loaded.badgeFix.applied) await alertBox('徽章八入組改為獨立庫存、庫存更新', badgeFixMessage(loaded.badgeFix));
   })();
   // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
   StallStorage.requestPersist().then(function (p) {

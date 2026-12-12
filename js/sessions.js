@@ -55,9 +55,22 @@ function renderDraft() {
           return '<label><span>' + esc(s.name) + '</span><input type="number" inputmode="numeric" min="0" data-input="draft-stock" data-pid="' + esc(p.id) + '" data-sid="' + esc(s.id) + '" value="' + (d.stock[s.id] || 0) + '"></label>';
         }).join('') + '</div></div>';
     }).join('') +
+    draftSets(d) +
     '<div class="row-actions sticky-actions"><span class="muted">總計 <b id="draft-sum">' + total + '</b> 件</span>' +
     '<button class="btn" data-act="draft-cancel">取消</button>' +
     '<button class="btn primary" data-act="draft-start">確認並開始場次</button></div></div>';
+}
+
+/** 開新場次：徽章八入組的起始庫存（v6.1 獨立庫存，單位是組）。 */
+function draftSets(d) {
+  const sets = S.data.badgeSets;
+  if (!sets.length) return '';
+  const src = productById('badge');
+  return '<div class="draft-product"><div class="draft-head"><img class="thumb tiny" src="' + esc(src ? src.img : 'img/badge.jpg') + '" alt=""><b>徽章 8 入組（事先包好，獨立庫存）</b>' +
+    '<span class="muted">共 <span data-draft-total="sets">' + sum(sets, function (s) { return d.stock[s.id] || 0; }) + '</span> 組</span></div>' +
+    '<div class="draft-grid">' + sets.map(function (s) {
+      return '<label><span>' + esc(s.name) + '</span><input type="number" inputmode="numeric" min="0" data-input="draft-stock" data-pid="sets" data-sid="' + esc(s.id) + '" value="' + (d.stock[s.id] || 0) + '"></label>';
+    }).join('') + '</div></div>';
 }
 
 function defaultEventName() {
@@ -69,6 +82,7 @@ Object.assign(ACTIONS, {
   'new-event': function () {
     const stock = {};                                   // 草稿只放沒被隱藏的商品（畫面上要設定的那些）
     shownProducts().forEach(function (p) { p.styles.forEach(function (s) { stock[s.id] = s.stock; }); });
+    S.data.badgeSets.forEach(function (set) { stock[set.id] = toInt(set.stock, 0); });
     S.draft = { name: defaultEventName(), stock: stock };
     render();
     window.scrollTo({ top: 0 });
@@ -81,12 +95,15 @@ Object.assign(ACTIONS, {
     shownProducts().forEach(function (p) {
       p.styles.forEach(function (s) { S.draft.stock[s.id] = s.id in prev.stock ? Math.max(0, rem[s.id] || 0) : s.stock; });
     });
+    // 上一場還沒有八入組獨立庫存（v6.1 以前結束的場次）時，用預設庫存
+    S.data.badgeSets.forEach(function (set) { S.draft.stock[set.id] = set.id in prev.stock ? Math.max(0, rem[set.id] || 0) : toInt(set.stock, 0); });
     render();
     toast('已帶入「' + prev.name + '」的剩餘庫存');
   },
 
   'draft-default': function () {
     shownProducts().forEach(function (p) { p.styles.forEach(function (s) { S.draft.stock[s.id] = s.stock; }); });
+    S.data.badgeSets.forEach(function (set) { S.draft.stock[set.id] = toInt(set.stock, 0); });
     render();
     toast('已套用預設起始庫存');
   },
@@ -130,6 +147,7 @@ Object.assign(ACTIONS, {
     S.data.products.forEach(function (p) {
       p.styles.forEach(function (s) { stock[s.id] = isHidden(p) ? toInt(s.stock, 0) : toInt(S.draft.stock[s.id], 0); });
     });
+    S.data.badgeSets.forEach(function (set) { stock[set.id] = toInt(set.id in S.draft.stock ? S.draft.stock[set.id] : set.stock, 0); });
     const ev = { id: 'ev-' + StallData.uid(), name: name, startedAt: now, endedAt: null, stock: stock };
     S.data.events.push(ev);
     S.draft = null;
@@ -183,6 +201,7 @@ Object.assign(INPUTS, {
     const p = productById(el.dataset.pid);
     const t = document.querySelector('[data-draft-total="' + el.dataset.pid + '"]');
     if (p && t) t.textContent = sum(p.styles, function (s) { return S.draft.stock[s.id] || 0; });
+    else if (t && el.dataset.pid === 'sets') t.textContent = sum(S.data.badgeSets, function (s) { return S.draft.stock[s.id] || 0; });
     const all = document.getElementById('draft-sum');
     if (all) all.textContent = sum(Object.keys(S.draft.stock), function (k) { return S.draft.stock[k]; });
   }

@@ -129,6 +129,25 @@
   const MIRROR_STOCK_MIGRATION = 'mirror-stock-force-2026-12';
 
   /**
+   * v6.1：徽章八入組是事先包好的，有自己的庫存（和單顆徽章分開）。
+   *  - 兩種八入組（set-o 原色、set-x 異色）各 12 組；散裝單顆：原色每款 18、異色每款 19。
+   *  - 組合的預設庫存存在 badgeSets[].stock；場次的起始庫存存在 event.stock[組合 id]（和款式同一張表）。
+   *  - 既是新安裝的預設值，也是一次性強制修正（forceBadgeStock）要寫入的數字。
+   */
+  const BADGE_SET_STOCK = 12;
+  const BADGE_STOCK = { o: 18, x: 19 };
+  const BADGE_STOCK_MIGRATION = 'badge-set-separate-2026-12';
+  const FORCED_SET_IDS = ['set-o', 'set-x'];
+
+  /**
+   * v6.1 追加：轉印貼 16 款（原色 8＋異色 8）每款 22 張、小透扇 8 款每款 40 個（合計 320；滿額贈的小透扇也從這裡扣）。
+   * 既是新安裝的預設值，也併入同一次一次性強制修正（forceBadgeStock，標記 BADGE_STOCK_MIGRATION）。
+   * 轉印貼沒有組合商品（只有 3 張 50、8 張 120 的計價優惠）。
+   */
+  const STICKER_STOCK = 22;
+  const FAN_STOCK = 40;
+
+  /**
    * v6c：隱藏的商品 id（送完為止、不追蹤的贈品）。
    *  - 'acquaint'：認親小物／免費貼紙；'waffle'：波萬烤焦鬆餅。
    *  - 只是「不顯示」：商品資料、場次庫存、過去的訂單都原樣保留，不做任何遷移寫入。
@@ -157,14 +176,17 @@
     return Array.from({ length: n }, function (_, i) { return label + (i + 1); });
   }
 
+  /** stock 可以是數字（原色、異色相同）或 [原色每款, 異色每款]。 */
   function groupedStyles(prefix, stock, item) {
-    const a = makeStyles(prefix + '-o', characterNames(item), stock, '原色');
-    const b = makeStyles(prefix + '-x', characterNames('異色' + item), stock, '異色');
+    const so = Array.isArray(stock) ? stock[0] : stock;
+    const sx = Array.isArray(stock) ? stock[1] : stock;
+    const a = makeStyles(prefix + '-o', characterNames(item), so, '原色');
+    const b = makeStyles(prefix + '-x', characterNames('異色' + item), sx, '異色');
     b.forEach(function (s, i) { s.color = COLORS[(i + 3) % COLORS.length]; });
     return a.concat(b);
   }
 
-  /** 預載商品（價格依海報；隨身鏡是實際數量，其他庫存為「每款平分」的假設，開賣前請在商品分頁調整）。 */
+  /** 預載商品（價格依海報；隨身鏡、小徽章是實際數量，其他庫存為「每款平分」的假設，開賣前請在商品分頁調整）。 */
   function defaultProducts() {
     return [
       {
@@ -175,7 +197,7 @@
       {
         id: 'fan', name: '4.5cm 應援小透扇', short: '小透扇', price: 20, unit: '個', img: 'img/fan.jpg', kind: 'normal',
         note: '附同色珠鏈', rules: [{ qty: 8, price: 120, distinct: true }],
-        styles: makeStyles('fan', characterNames('小透扇'), 60)
+        styles: makeStyles('fan', characterNames('小透扇'), FAN_STOCK)
       },
       {
         id: 'postcard', name: '帥哥明信片', short: '明信片', price: 30, unit: '張', img: 'img/postcard-1.jpg', kind: 'normal',
@@ -185,12 +207,12 @@
       {
         id: 'badge', name: '2.5cm 迷你小徽章', short: '小徽章', price: 30, unit: '個', img: 'img/badge.jpg', kind: 'normal',
         note: '原色/異色可混搭', rules: [{ qty: 2, price: 50, distinct: false }],
-        styles: groupedStyles('badge', 40, '徽章')
+        styles: groupedStyles('badge', [BADGE_STOCK.o, BADGE_STOCK.x], '徽章')
       },
       {
         id: 'sticker', name: '3cm 轉印貼', short: '轉印貼', price: 20, unit: '張', img: 'img/sticker.jpg', kind: 'normal',
         note: '原色8款｜異色8款', rules: [{ qty: 3, price: 50, distinct: false }, { qty: 8, price: 120, distinct: false }],
-        styles: groupedStyles('sticker', 50, '轉印貼')
+        styles: groupedStyles('sticker', STICKER_STOCK, '轉印貼')
       },
       {
         id: 'acquaint', name: '認親小物／免費貼紙', short: '認親小物', price: 0, unit: '張', img: 'img/free-acquaint.jpg', kind: 'freebie',
@@ -207,8 +229,8 @@
 
   function defaultSets() {
     return [
-      { id: 'set-o', name: SET_RENAMES['set-o'].to, price: 180, productId: 'badge', styleIds: numbered('badge-o-', 8) },
-      { id: 'set-x', name: SET_RENAMES['set-x'].to, price: 180, productId: 'badge', styleIds: numbered('badge-x-', 8) }
+      { id: 'set-o', name: SET_RENAMES['set-o'].to, price: 180, productId: 'badge', stock: BADGE_SET_STOCK, styleIds: numbered('badge-o-', 8) },
+      { id: 'set-x', name: SET_RENAMES['set-x'].to, price: 180, productId: 'badge', stock: BADGE_SET_STOCK, styleIds: numbered('badge-x-', 8) }
     ];
   }
 
@@ -222,22 +244,30 @@
     };
   }
 
-  function stockFromDefaults(products) {
+  /** 場次起始庫存表：每個款式的預設庫存；有傳 sets 時也放進每個徽章組合的預設庫存（key 是組合 id）。 */
+  function stockFromDefaults(products, sets) {
     const stock = {};
     products.forEach(function (p) { p.styles.forEach(function (s) { stock[s.id] = s.stock; }); });
+    (sets || []).forEach(function (set) { stock[set.id] = stockInt(set.stock); });
     return stock;
+  }
+
+  function stockInt(x) {
+    const n = Math.floor(Number(x));
+    return Number.isFinite(n) && n > 0 ? n : 0;
   }
 
   function defaults(now) {
     const products = defaultProducts();
+    const sets = defaultSets();
     return {
       version: 2,
-      migrations: [MIRROR_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
+      migrations: [MIRROR_STOCK_MIGRATION, BADGE_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
       products: products,
-      badgeSets: defaultSets(),
+      badgeSets: sets,
       events: [{
         id: 'ev-' + uid(), name: 'CWT 74 DAY 2（12/13）', startedAt: new Date(now || Date.now()).toISOString(),
-        endedAt: null, stock: stockFromDefaults(products)
+        endedAt: null, stock: stockFromDefaults(products, sets)
       }],
       orders: [],
       archive: { products: {}, styles: {}, sets: {} },
@@ -431,9 +461,9 @@
     const hasItems = Object.keys(cart.styles).length || Object.keys(cart.sets).length || Object.keys(cart.gifts).length || locked.length;
     if (!hasItems) return Object.assign({ ok: false, error: 'empty' }, info);
 
-    // 只擋「比原本用得更多」而且超過可用庫存的款式；原本就有的數量一律可以保留。
+    // 只擋「比原本用得更多」而且超過可用庫存的款式／組合；原本就有的數量一律可以保留。
     const short = Inventory.checkCart(cart, data.badgeSets, remaining).filter(function (x) {
-      return x.setId || x.need > (before[x.styleId] || 0);
+      return x.missing || x.need > (before[x.setId || x.styleId] || 0);
     });
     if (short.length) return Object.assign({ ok: false, error: 'stock', short: short }, info);
     if (chosen > allowed) return Object.assign({ ok: false, error: 'gift' }, info);
@@ -458,7 +488,7 @@
 
   /**
    * 修改一筆歷史訂單：重新計價（組合優惠、滿額贈數量上限），庫存改以新的明細計算
-   *（舊明細退回、新明細扣除；徽章組合展開成各款各 1）。超出可用庫存或贈品超過可送數量時不會改動資料。
+   *（舊明細退回、新明細扣除；徽章組合只扣組合自己的庫存）。超出可用庫存或贈品超過可送數量時不會改動資料。
    * 訂單保留原本的 id、時間與在清單中的位置，並記錄 editedAt。
    */
   function applyOrderEdit(data, orderId, draft, now) {
@@ -569,6 +599,140 @@
     return result;
   }
 
+  /** 徽章款式是原色（'o'）還是異色（'x'）：先看組別，再看名稱，最後才看 id；都看不出來回傳 ''。 */
+  function badgeKind(style) {
+    const group = typeof style.group === 'string' ? style.group.trim() : '';
+    if (group === '原色') return 'o';
+    if (group === '異色') return 'x';
+    const name = typeof style.name === 'string' ? style.name : '';
+    if (name.indexOf('異色') >= 0 || group.indexOf('異色') >= 0) return 'x';
+    if (name.indexOf('原色') >= 0 || group.indexOf('原色') >= 0) return 'o';
+    if (/^badge-x-/.test(style.id)) return 'x';
+    if (/^badge-o-/.test(style.id)) return 'o';
+    return '';
+  }
+
+  /** 徽章單品修正的對象：16 款預設徽章（badge-o-1…8、badge-x-1…8）；一款都找不到時，改用小徽章商品底下的全部款式。 */
+  function badgeTargets(data) {
+    const products = Array.isArray(data.products) ? data.products : [];
+    let list = [];
+    products.forEach(function (p) {
+      (p && Array.isArray(p.styles) ? p.styles : []).forEach(function (s) {
+        if (s && typeof s.id === 'string' && /^badge-[ox]-[1-8]$/.test(s.id)) list.push(s);
+      });
+    });
+    if (!list.length) {
+      const badge = products.find(function (p) { return p && p.id === 'badge'; });
+      list = badge && Array.isArray(badge.styles) ? badge.styles.filter(function (s) { return s && typeof s.id === 'string'; }) : [];
+    }
+    const out = [];
+    list.forEach(function (s) {
+      const kind = badgeKind(s);
+      if (kind) out.push({ style: s, kind: kind, stock: BADGE_STOCK[kind] });
+    });
+    return out;
+  }
+
+  /**
+   * 轉印貼／小透扇修正的對象：預設 id 的款式（pattern）；一款都找不到時，改用該商品（productId）底下的全部款式。
+   */
+  function productTargets(data, productId, pattern) {
+    const products = Array.isArray(data.products) ? data.products : [];
+    const list = [];
+    products.forEach(function (p) {
+      (p && Array.isArray(p.styles) ? p.styles : []).forEach(function (s) {
+        if (s && typeof s.id === 'string' && pattern.test(s.id)) list.push(s);
+      });
+    });
+    if (list.length) return list;
+    const product = products.find(function (p) { return p && p.id === productId; });
+    return product && Array.isArray(product.styles) ? product.styles.filter(function (s) { return s && typeof s.id === 'string'; }) : [];
+  }
+
+  /**
+   * v6.1 一次性「強制」修正：徽章八入組改為獨立庫存。
+   *  - 兩種八入組（set-o、set-x）：預設庫存與進行中場次的起始庫存 = 12 組。
+   *  - 16 款徽章單品：預設庫存與進行中場次的起始庫存 = 原色 18、異色 19（不管之前有沒有改過）。
+   *  - 16 款轉印貼：預設庫存與進行中場次的起始庫存 = 22；8 款小透扇 = 40（不管之前有沒有改過；已賣數量含滿額贈）。
+   *  - 其他自訂組合（以前沒有自己的庫存）：預設庫存沿用原值（沒有就是 0），進行中場次起始 = max(預設, 已賣組數)，列在 custom。
+   *  - 已結束的場次、其他商品、訂單、價格一律不動。
+   *  - 已賣數量用新的算法（賣組只算在組合上、不算在組成徽章上）。進行中場次已賣超過新數字時，
+   *    起始設為已賣數量（剩餘 0，不會變負數），預設庫存仍是新數字；列在 clamped。
+   *  - 套用後在 data.migrations 記下 BADGE_STOCK_MIGRATION；標記已存在就什麼都不做。
+   * 直接修改傳入的 data（data.badgeSets 必須已經存在）。
+   * @returns {applied, hasEvent, sets:[{id,name,stock}], singles:[{id,name,kind,stock}], custom:[{id,name,stock}],
+   *           stickers:[{id,name,stock}], fans:[{id,name,stock}], clamped:[{id,name,unit,wanted,sold,stock}]}
+   */
+  function forceBadgeStock(data) {
+    const result = { applied: false, hasEvent: false, sets: [], singles: [], custom: [], stickers: [], fans: [], clamped: [] };
+    if (Array.isArray(data.migrations) && data.migrations.indexOf(BADGE_STOCK_MIGRATION) >= 0) return result;
+    const Inventory = lib('Inventory', './inventory.js');
+    const events = Array.isArray(data.events) ? data.events : [];
+    const live = events.filter(function (e) { return e && !e.endedAt; });
+    const ev = live.length === 1 && isObj(live[0].stock) ? live[0] : null;
+    const used = ev ? Inventory.usageByStyle((data.orders || []).filter(function (o) { return o && o.eventId === ev.id; })) : {};
+    result.hasEvent = !!ev;
+    function apply(obj, wanted, unit, forced) {
+      obj.stock = wanted;
+      let start = wanted;
+      if (ev) {
+        const sold = used[obj.id] ? used[obj.id].total : 0;
+        if (sold > start) {
+          start = sold;
+          if (forced) result.clamped.push({ id: obj.id, name: obj.name, unit: unit, wanted: wanted, sold: sold, stock: start });
+        }
+        ev.stock[obj.id] = start;
+      }
+      return start;
+    }
+    (Array.isArray(data.badgeSets) ? data.badgeSets : []).forEach(function (set) {
+      if (!set || typeof set.id !== 'string') return;
+      if (FORCED_SET_IDS.indexOf(set.id) >= 0) {
+        result.sets.push({ id: set.id, name: set.name, stock: apply(set, BADGE_SET_STOCK, '組', true) });
+      } else {
+        result.custom.push({ id: set.id, name: set.name, stock: apply(set, stockInt(set.stock), '組', false) });
+      }
+    });
+    badgeTargets(data).forEach(function (t) {
+      result.singles.push({ id: t.style.id, name: t.style.name, kind: t.kind, stock: apply(t.style, t.stock, '個', true) });
+    });
+    productTargets(data, 'sticker', /^sticker-[ox]-[1-8]$/).forEach(function (s) {
+      result.stickers.push({ id: s.id, name: s.name, stock: apply(s, STICKER_STOCK, '張', true) });
+    });
+    productTargets(data, 'fan', /^fan-[1-8]$/).forEach(function (s) {
+      result.fans.push({ id: s.id, name: s.name, stock: apply(s, FAN_STOCK, '個', true) });
+    });
+    data.migrations = (Array.isArray(data.migrations) ? data.migrations : []).concat([BADGE_STOCK_MIGRATION]);
+    result.applied = true;
+    return result;
+  }
+
+  /** 這份資料（還沒遷移的原始物件）是不是還沒套用過徽章八入組獨立庫存的修正。 */
+  function needsBadgeStockFix(raw) {
+    return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(BADGE_STOCK_MIGRATION) >= 0);
+  }
+
+  /**
+   * 每次遷移都會做的整理（不是強制修正）：每個徽章組合都要有整數的預設庫存；
+   * 進行中場次的庫存表裡沒有這個組合時補上（預設庫存，但不低於已賣組數）。已有的數字不動。
+   */
+  function normalizeSetStock(data) {
+    const sets = Array.isArray(data.badgeSets) ? data.badgeSets : [];
+    if (!sets.length) return;
+    const Inventory = lib('Inventory', './inventory.js');
+    const live = (Array.isArray(data.events) ? data.events : []).filter(function (e) { return e && !e.endedAt; });
+    const ev = live.length === 1 && isObj(live[0].stock) ? live[0] : null;
+    let used = null;
+    sets.forEach(function (set) {
+      if (!set || typeof set.id !== 'string') return;
+      set.stock = stockInt(set.stock);
+      if (ev && !(set.id in ev.stock)) {
+        used = used || Inventory.usageByStyle((data.orders || []).filter(function (o) { return o && o.eventId === ev.id; }));
+        ev.stock[set.id] = Math.max(set.stock, used[set.id] ? used[set.id].total : 0);
+      }
+    });
+  }
+
   /** 這份資料（還沒遷移的原始物件）是不是還沒套用過隨身鏡庫存修正。 */
   function needsMirrorStockFix(raw) {
     return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(MIRROR_STOCK_MIGRATION) >= 0);
@@ -587,6 +751,14 @@
    * 舊 8 入組商品移除（歷史紀錄的名稱快照保留在訂單內），改用自訂徽章組合。
    */
   function migrate(input) {
+    return migrateWithReport(input).data;
+  }
+
+  /**
+   * 和 migrate 一樣，另外回傳這次套用的一次性強制修正內容（給開啟 App 時的通知用）。
+   * @returns {data, mirror: forceMirrorStock 的結果, badge: forceBadgeStock 的結果}
+   */
+  function migrateWithReport(input) {
     const data = clone(input);
     data.archive = isObj(data.archive) ? data.archive : {};
     ['products', 'styles', 'sets'].forEach(function (k) { if (!isObj(data.archive[k])) data.archive[k] = {}; });
@@ -632,11 +804,13 @@
       if (!Array.isArray(o.bundles)) o.bundles = [];
     });
     renamePlaceholders(data);
-    forceMirrorStock(data);
+    const mirror = forceMirrorStock(data);
+    const badge = forceBadgeStock(data);
+    normalizeSetStock(data);
     const s = data.settings;
     const d = defaultSettings();
     Object.keys(d).forEach(function (k) { if (s[k] === undefined) s[k] = clone(d[k]); });
-    return data;
+    return { data: data, mirror: mirror, badge: badge };
   }
 
   /**
@@ -674,6 +848,7 @@
         if (!isObj(set) || typeof set.id !== 'string' || typeof set.name !== 'string') return fail('徽章組合格式錯誤');
         if (!(Number(set.price) >= 0)) return fail('徽章組合價格錯誤：' + set.name);
         if (!Array.isArray(set.styleIds) || set.styleIds.length !== 8 || new Set(set.styleIds).size !== 8) return fail('徽章組合必須包含 8 個不同款式：' + set.name);
+        if (set.stock !== undefined && !(Number(set.stock) >= 0)) return fail('徽章組合庫存錯誤：' + set.name);
       }
     }
     const eventIds = new Set();
@@ -702,6 +877,8 @@
     defaults: defaults, defaultProducts: defaultProducts, defaultSets: defaultSets, stockFromDefaults: stockFromDefaults,
     demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate,
     MIRROR_STOCK: MIRROR_STOCK, MIRROR_STOCK_MIGRATION: MIRROR_STOCK_MIGRATION, forceMirrorStock: forceMirrorStock, needsMirrorStockFix: needsMirrorStockFix,
+    BADGE_SET_STOCK: BADGE_SET_STOCK, BADGE_STOCK: BADGE_STOCK, STICKER_STOCK: STICKER_STOCK, FAN_STOCK: FAN_STOCK, BADGE_STOCK_MIGRATION: BADGE_STOCK_MIGRATION, forceBadgeStock: forceBadgeStock,
+    needsBadgeStockFix: needsBadgeStockFix, migrateWithReport: migrateWithReport, badgeKind: badgeKind,
     HIDDEN_PRODUCT_IDS: HIDDEN_PRODUCT_IDS, isHiddenProduct: isHiddenProduct, visibleProducts: visibleProducts, isHiddenStyle: isHiddenStyle,
     orderDraft: orderDraft, previewOrderEdit: previewOrderEdit, applyOrderEdit: applyOrderEdit, removeOrder: removeOrder
   };

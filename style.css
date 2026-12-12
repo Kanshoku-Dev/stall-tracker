@@ -4415,3 +4415,32 @@ body[data-view="settings"] .foot-backup {
     min-width: 0;
   }
 }
+
+/* v6.1：徽章八入組磚塊左上角的剩餘組數（八入組自己的庫存），不用往下捲就看得到 */
+.set-left-chip {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 1;
+  padding: 4px 12px;
+  border: 2px solid rgba(180, 140, 245, 0.55);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  box-shadow: 0 2px 4px rgba(74, 59, 78, 0.15);
+  pointer-events: none;
+}
+
+.set-tile.low .set-left-chip {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+
+.set-tile.sold .set-left-chip {
+  border-color: #d9d2db;
+  background: var(--pink);
+  color: #fff;
+}
