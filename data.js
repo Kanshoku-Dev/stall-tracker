@@ -26,6 +26,9 @@
     STYLE_IMAGES['badge-o-' + n] = 'img/badge-o-' + n + '.jpg';
     STYLE_IMAGES['badge-x-' + n] = 'img/badge-x-' + n + '.jpg';
   }
+  /** v6.2：明信片兩款的款式照片（從海報裁出來的方形縮圖；分類縮圖仍用 img/postcard-1.jpg）。 */
+  STYLE_IMAGES['postcard-1'] = 'img/postcard-style-1.jpg';
+  STYLE_IMAGES['postcard-2'] = 'img/postcard-style-2.jpg';
   /** 徽章 8 入組預設照片（依組合 id）。 */
   const SET_IMAGES = { 'set-o': 'img/badge-set-o.jpg', 'set-x': 'img/badge-set-x.jpg' };
 
@@ -140,6 +143,15 @@
   const FORCED_SET_IDS = ['set-o', 'set-x'];
 
   /**
+   * v6.2：帥哥明信片兩款的實際庫存：祁教授帥帥款（postcard-1）55 張、星星王子帥帥款（postcard-2）45 張。
+   * 既是新安裝的預設值，也是一次性強制修正（forcePostcardStock）要寫入的數字。
+   * 使用者的裝置已經有 v6.1 的標記，所以這次用新的標記，不併入 BADGE_STOCK_MIGRATION。
+   */
+  const POSTCARD_STOCK = { 'postcard-1': 55, 'postcard-2': 45 };
+  const POSTCARD_NAME_HINTS = { 'postcard-1': '祁教授', 'postcard-2': '星星王子' };
+  const POSTCARD_STOCK_MIGRATION = 'postcard-stock-2026-12';
+
+  /**
    * v6.1 追加：轉印貼 16 款（原色 8＋異色 8）每款 22 張、小透扇 8 款每款 40 個（合計 320；滿額贈的小透扇也從這裡扣）。
    * 既是新安裝的預設值，也併入同一次一次性強制修正（forceBadgeStock，標記 BADGE_STOCK_MIGRATION）。
    * 轉印貼沒有組合商品（只有 3 張 50、8 張 120 的計價優惠）。
@@ -202,7 +214,7 @@
       {
         id: 'postcard', name: '帥哥明信片', short: '明信片', price: 30, unit: '張', img: 'img/postcard-1.jpg', kind: 'normal',
         note: '', tentative: true, rules: [],
-        styles: makeStyles('postcard', ['祁教授帥帥款', '星星王子帥帥款'], 20)
+        styles: makeStyles('postcard', ['祁教授帥帥款', '星星王子帥帥款'], [POSTCARD_STOCK['postcard-1'], POSTCARD_STOCK['postcard-2']])
       },
       {
         id: 'badge', name: '2.5cm 迷你小徽章', short: '小徽章', price: 30, unit: '個', img: 'img/badge.jpg', kind: 'normal',
@@ -262,7 +274,7 @@
     const sets = defaultSets();
     return {
       version: 2,
-      migrations: [MIRROR_STOCK_MIGRATION, BADGE_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
+      migrations: [MIRROR_STOCK_MIGRATION, BADGE_STOCK_MIGRATION, POSTCARD_STOCK_MIGRATION],   // 新安裝的預設值已經是修正後的數字，不需要再強制套用
       products: products,
       badgeSets: sets,
       events: [{
@@ -707,6 +719,79 @@
     return result;
   }
 
+  /**
+   * 明信片修正的對象：預設 id（postcard-1、postcard-2）的款式；某一款的 id 找不到時，
+   * 改找明信片商品底下名稱含「祁教授」／「星星王子」的款式。都找不到就略過那一款。
+   */
+  function postcardTargets(data) {
+    const products = Array.isArray(data.products) ? data.products : [];
+    const all = [];
+    products.forEach(function (p) {
+      (p && Array.isArray(p.styles) ? p.styles : []).forEach(function (s) {
+        if (s && typeof s.id === 'string') all.push({ productId: p.id, style: s });
+      });
+    });
+    const taken = new Set();
+    const out = [];
+    Object.keys(POSTCARD_STOCK).forEach(function (id) {
+      let hit = all.find(function (x) { return x.style.id === id; });
+      if (!hit) {
+        hit = all.find(function (x) {
+          return x.productId === 'postcard' && !taken.has(x.style.id) && !own(POSTCARD_STOCK, x.style.id) &&
+            typeof x.style.name === 'string' && x.style.name.indexOf(POSTCARD_NAME_HINTS[id]) >= 0;
+        });
+      }
+      if (hit) {
+        taken.add(hit.style.id);
+        out.push({ style: hit.style, stock: POSTCARD_STOCK[id] });
+      }
+    });
+    return out;
+  }
+
+  /**
+   * v6.2 一次性「強制」修正：帥哥明信片庫存 = 祁教授帥帥款 55、星星王子帥帥款 45（不管之前有沒有改過）。
+   *  - 改兩個地方：款式的預設庫存（style.stock）、進行中場次的起始庫存（event.stock[id]）。
+   *  - 已結束的場次、其他商品、訂單、價格一律不動。
+   *  - 進行中場次已賣超過新數字時，起始設為已賣數量（剩餘 0），預設庫存仍是新數字；列在 clamped。
+   *  - 套用後在 data.migrations 記下 POSTCARD_STOCK_MIGRATION；標記已存在就什麼都不做，
+   *    所以之後手動改的庫存不會再被蓋掉。
+   * 直接修改傳入的 data。
+   * @returns {applied, hasEvent, changed:[{id,name,stock}], clamped:[{id,name,wanted,sold,stock}]}
+   */
+  function forcePostcardStock(data) {
+    const result = { applied: false, hasEvent: false, changed: [], clamped: [] };
+    if (Array.isArray(data.migrations) && data.migrations.indexOf(POSTCARD_STOCK_MIGRATION) >= 0) return result;
+    const Inventory = lib('Inventory', './inventory.js');
+    const events = Array.isArray(data.events) ? data.events : [];
+    const live = events.filter(function (e) { return e && !e.endedAt; });
+    const ev = live.length === 1 && isObj(live[0].stock) ? live[0] : null;
+    const used = ev ? Inventory.usageByStyle((data.orders || []).filter(function (o) { return o && o.eventId === ev.id; })) : {};
+    result.hasEvent = !!ev;
+    postcardTargets(data).forEach(function (t) {
+      const id = t.style.id;
+      t.style.stock = t.stock;
+      let start = t.stock;
+      if (ev) {
+        const sold = used[id] ? used[id].total : 0;
+        if (sold > start) {
+          start = sold;
+          result.clamped.push({ id: id, name: t.style.name, wanted: t.stock, sold: sold, stock: start });
+        }
+        ev.stock[id] = start;
+      }
+      result.changed.push({ id: id, name: t.style.name, stock: start });
+    });
+    data.migrations = (Array.isArray(data.migrations) ? data.migrations : []).concat([POSTCARD_STOCK_MIGRATION]);
+    result.applied = true;
+    return result;
+  }
+
+  /** 這份資料（還沒遷移的原始物件）是不是還沒套用過明信片庫存修正。 */
+  function needsPostcardStockFix(raw) {
+    return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(POSTCARD_STOCK_MIGRATION) >= 0);
+  }
+
   /** 這份資料（還沒遷移的原始物件）是不是還沒套用過徽章八入組獨立庫存的修正。 */
   function needsBadgeStockFix(raw) {
     return !!isObj(raw) && !(Array.isArray(raw.migrations) && raw.migrations.indexOf(BADGE_STOCK_MIGRATION) >= 0);
@@ -756,7 +841,7 @@
 
   /**
    * 和 migrate 一樣，另外回傳這次套用的一次性強制修正內容（給開啟 App 時的通知用）。
-   * @returns {data, mirror: forceMirrorStock 的結果, badge: forceBadgeStock 的結果}
+   * @returns {data, mirror: forceMirrorStock 的結果, badge: forceBadgeStock 的結果, postcard: forcePostcardStock 的結果}
    */
   function migrateWithReport(input) {
     const data = clone(input);
@@ -806,11 +891,12 @@
     renamePlaceholders(data);
     const mirror = forceMirrorStock(data);
     const badge = forceBadgeStock(data);
+    const postcard = forcePostcardStock(data);
     normalizeSetStock(data);
     const s = data.settings;
     const d = defaultSettings();
     Object.keys(d).forEach(function (k) { if (s[k] === undefined) s[k] = clone(d[k]); });
-    return { data: data, mirror: mirror, badge: badge };
+    return { data: data, mirror: mirror, badge: badge, postcard: postcard };
   }
 
   /**
@@ -878,6 +964,7 @@
     demo: demo, buildOrder: buildOrder, setItem: setItem, findStyle: findStyle, migrate: migrate, validate: validate,
     MIRROR_STOCK: MIRROR_STOCK, MIRROR_STOCK_MIGRATION: MIRROR_STOCK_MIGRATION, forceMirrorStock: forceMirrorStock, needsMirrorStockFix: needsMirrorStockFix,
     BADGE_SET_STOCK: BADGE_SET_STOCK, BADGE_STOCK: BADGE_STOCK, STICKER_STOCK: STICKER_STOCK, FAN_STOCK: FAN_STOCK, BADGE_STOCK_MIGRATION: BADGE_STOCK_MIGRATION, forceBadgeStock: forceBadgeStock,
+    POSTCARD_STOCK: POSTCARD_STOCK, POSTCARD_STOCK_MIGRATION: POSTCARD_STOCK_MIGRATION, forcePostcardStock: forcePostcardStock, needsPostcardStockFix: needsPostcardStockFix,
     needsBadgeStockFix: needsBadgeStockFix, migrateWithReport: migrateWithReport, badgeKind: badgeKind,
     HIDDEN_PRODUCT_IDS: HIDDEN_PRODUCT_IDS, isHiddenProduct: isHiddenProduct, visibleProducts: visibleProducts, isHiddenStyle: isHiddenStyle,
     orderDraft: orderDraft, previewOrderEdit: previewOrderEdit, applyOrderEdit: applyOrderEdit, removeOrder: removeOrder

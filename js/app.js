@@ -131,6 +131,21 @@ function badgeFixMessage(fix) {
   return lines.join('\n');
 }
 
+/** v6.2 一次性通知的內容：帥哥明信片庫存修正（祁教授 55、星星王子 45）。 */
+function postcardFixMessage(fix) {
+  const lines = ['已把帥哥明信片的' + (fix.hasEvent ? '本場起始庫存與預設庫存' : '預設庫存') + '改成實際數量（只會做這一次）：'];
+  fix.changed.forEach(function (c) { lines.push('・' + c.name + ' ' + c.stock + ' 張'); });
+  if (fix.clamped.length) {
+    lines.push('');
+    lines.push('注意：' + fix.clamped.map(function (c) {
+      return c.name + ' 已賣出 ' + c.sold + ' 張，比實際數量 ' + c.wanted + ' 還多，本場起始先設為 ' + c.stock + '（剩餘 0）';
+    }).join('；') + '。請到「商品」確認。');
+  }
+  lines.push('');
+  lines.push('修正前的資料已存成一筆安全快照。之後要再改，請到「商品 > 庫存快改」。');
+  return lines.join('\n');
+}
+
 /* 啟動 */
 (async function start() {
   let loaded = { restored: false };
@@ -163,6 +178,7 @@ function badgeFixMessage(fix) {
         '\n之後要再改，請到「商品 > 庫存快改」。');
     }
     if (loaded.badgeFix && loaded.badgeFix.applied) await alertBox('徽章八入組改為獨立庫存、庫存更新', badgeFixMessage(loaded.badgeFix));
+    if (loaded.postcardFix && loaded.postcardFix.applied && loaded.postcardFix.changed.length) await alertBox('已修正明信片庫存', postcardFixMessage(loaded.postcardFix));
   })();
   // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
   StallStorage.requestPersist().then(function (p) {
