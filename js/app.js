@@ -33,7 +33,7 @@ function updateSyncUi(st) {
   if (chip) chip.outerHTML = syncChipHtml(st);
   const card = document.getElementById('sync-card');
   if (!card) return;
-  if (card.dataset.signed !== String(st.signedIn)) card.outerHTML = syncCardHtml(st);
+  if (card.dataset.mode !== syncCardMode(st)) card.outerHTML = syncCardHtml(st);
   else {
     const box = document.getElementById('sync-status');
     if (box) box.innerHTML = syncStatusHtml(st);
@@ -120,7 +120,7 @@ document.addEventListener('click', function (ev) {
 });
 
 document.addEventListener('keydown', function (ev) {
-  if (ev.key !== 'Escape' || document.querySelector('.modal-wrap')) return;
+  if (ev.key !== 'Escape' || document.querySelector('.modal-wrap') || document.getElementById('lock')) return;
   if (S.editing) ACTIONS['ed-cancel']();
   else if (S.view === 'sell' && S.orderOpen) ACTIONS['toggle-order']();
 });
@@ -214,8 +214,14 @@ function mirror2FixMessage(fix) {
   const first = shownProducts().find(function (p) { return p.kind !== 'freebie'; });
   if (first) S.sellTab = first.id;
   render();
-  // 開啟時的通知一個接一個顯示（不擋後面的啟動步驟）
-  (async function notices() {
+  // 雲端同步（v7）：資料正常載入後才啟動；沒登入時不會有任何網路請求
+  if (loadedOk) initSync();
+  if (Sync) renderHeader();
+  // 密碼鎖（v7.1）：只在開啟的這一刻判斷一次。和上面的 render() 在同一個同步區段，所以不會先閃一下 App 畫面。
+  // 鎖畫面只是蓋一層，資料已經照常載入；同步模組沒載入、離線又解鎖過、或有登入憑證時都不會出現。
+  const unlocked = lockNeeded() ? showLock().catch(function (err) { console.error(err); }) : Promise.resolve();
+  // 開啟時的通知一個接一個顯示（不擋後面的啟動步驟；有密碼鎖時等進了 App 再顯示）
+  unlocked.then(async function notices() {
     if (loaded.restored) {
       await alertBox('已從備份儲存還原', '這台裝置的主要儲存是空的或已損毀，已從備份儲存（IndexedDB）還原資料：共 ' +
         S.data.orders.length + ' 筆訂單紀錄、' + S.data.events.length + ' 個場次。\n請確認資料正確，並到「設定」按「備份」另存一份。');
@@ -233,10 +239,7 @@ function mirror2FixMessage(fix) {
     if (loaded.badgeFix && loaded.badgeFix.applied) await alertBox('徽章八入組改為獨立庫存、庫存更新', badgeFixMessage(loaded.badgeFix));
     if (loaded.postcardFix && loaded.postcardFix.applied && loaded.postcardFix.changed.length) await alertBox('已修正明信片庫存', postcardFixMessage(loaded.postcardFix));
     if (loaded.mirror2Fix && loaded.mirror2Fix.applied && loaded.mirror2Fix.changed.length) await alertBox('已再次修正隨身鏡庫存', mirror2FixMessage(loaded.mirror2Fix));
-  })();
-  // 雲端同步（v7）：資料正常載入後才啟動；沒登入時不會有任何網路請求
-  if (loadedOk) initSync();
-  if (Sync) renderHeader();
+  }).catch(function (err) { console.error(err); });
   // 要求瀏覽器不要自動清除這個網站的資料（結果顯示在「設定 > 資料安全」）
   StallStorage.requestPersist().then(function (p) {
     S.safety.persist = p;

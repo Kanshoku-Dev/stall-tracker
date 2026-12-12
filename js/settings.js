@@ -47,7 +47,7 @@ function renderSettings() {
     '<p class="muted">載入範例或重設會取代全部資料（商品、場次、銷售），請先備份；執行前也會自動留一筆快照。</p></div>' +
 
     '<div class="card"><h2 class="pill">關於</h2>' +
-    '<p class="muted">risuchill 擺攤記帳 v7・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
+    '<p class="muted">risuchill 擺攤記帳 v7.1・離線可用（需先透過 HTTPS 開啟並加入主畫面）。共 ' + S.data.orders.length + ' 筆訂單、' + S.data.events.length + ' 個場次。</p></div>';
 }
 
 /* ---------- 雲端同步（v7）：同步模組沒載入時整張卡片不顯示 ---------- */
@@ -59,11 +59,19 @@ function syncClock(ms) {
   return pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
 
+/** 「雲端同步」卡片的三種樣子：'in' 已登入｜'expired' 解鎖過但登入失效（只顯示狀態）｜'out' 沒登入（密碼欄＋登入）。 */
+function syncCardMode(st) {
+  if (st.signedIn) return 'in';
+  return st.expired ? 'expired' : 'out';
+}
+
 function syncStatusHtml(st) {
   st = st || Sync.status();
+  if (!st.signedIn) {
+    return '<div class="st-row"><span class="st-k">狀態</span><span class="st-v warn"><i class="st-dot"></i>需要再輸入一次密碼</span></div>';
+  }
   const cls = st.state === 'synced' ? 'ok' : (st.state === 'offline' ? 'warn' : 'wait');
   const rows = [
-    ['帳號', ['', st.email || '已登入']],
     ['狀態', [cls, st.text]],
     ['上次同步時間', ['', syncClock(st.lastSyncAt)]],
     ['還沒上傳', [st.pending ? 'warn' : '', st.pending + ' 筆']]
@@ -79,18 +87,23 @@ function syncCardHtml(st) {
   if (!Sync) return '';
   st = st || Sync.status();
   const note = '<p class="muted">資料一樣存在這台 iPad，沒有網路也能照常結帳；恢復連線後會自動補傳。</p>';
+  if (syncCardMode(st) === 'expired') {
+    return '<div class="card sync-card" id="sync-card" data-signed="false" data-mode="expired"><h2 class="pill">雲端同步</h2>' +
+      '<div id="sync-status" class="safety-status">' + syncStatusHtml(st) + '</div>' +
+      '<p class="muted">下次有網路時開啟 App，會請你再輸入一次密碼，之後就會繼續同步。現在照常結帳沒問題，資料都存在這台裝置。</p></div>';
+  }
   if (!st.signedIn) {
-    return '<div class="card sync-card" id="sync-card" data-signed="false"><h2 class="pill">雲端同步</h2>' +
-      '<p>登入後，這台裝置的訂單、庫存、商品會自動同步到雲端和其他已登入的裝置。</p>' +
-      '<form id="sync-form" class="sync-form" novalidate><div class="edit-grid">' +
-      '<label>帳號（Email）<input id="sync-email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="' +
-      esc((window.STALL_SYNC_CONFIG && window.STALL_SYNC_CONFIG.ownerEmail) || 'stall-owner@kanshoku.co') + '"></label>' +
-      '<label>密碼<input id="sync-password" type="password" autocomplete="current-password"></label></div>' +
+    return '<div class="card sync-card" id="sync-card" data-signed="false" data-mode="out"><h2 class="pill">雲端同步</h2>' +
+      '<p>輸入密碼登入後，這台裝置的訂單、庫存、商品會自動同步到雲端和其他已登入的裝置。</p>' +
+      '<form id="sync-form" class="sync-form" novalidate>' +
+      '<label class="sync-pw-label" for="sync-password">密碼</label>' +
+      '<div class="sync-pw"><input id="sync-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">' +
+      '<button type="button" class="pw-toggle" id="sync-pw-toggle" data-act="sync-pw-toggle" aria-label="顯示密碼" aria-pressed="false" aria-controls="sync-password">顯示</button></div>' +
       '<p id="sync-error" class="sync-error" role="alert" hidden></p>' +
       '<div class="row-actions"><button type="submit" class="btn primary" id="sync-login-btn" data-act="sync-login">登入</button></div></form>' +
-      note + '<p class="muted">不開放註冊，只有攤主的帳號可以登入。第一次登入會先留一筆快照，再把這台的資料和雲端合併（不會清空任何一邊）。</p></div>';
+      note + '<p class="muted">第一次登入會先留一筆快照，再把這台的資料和雲端合併（不會清空任何一邊）。</p></div>';
   }
-  return '<div class="card sync-card" id="sync-card" data-signed="true"><h2 class="pill">雲端同步</h2>' +
+  return '<div class="card sync-card" id="sync-card" data-signed="true" data-mode="in"><h2 class="pill">雲端同步</h2>' +
     '<div id="sync-status" class="safety-status">' + syncStatusHtml(st) + '</div>' +
     '<div class="row-actions"><button class="btn primary" data-act="sync-now">立即同步</button>' +
     '<button class="btn" data-act="sync-logout">登出</button></div>' + note + '</div>';
@@ -237,9 +250,8 @@ async function replaceData(next, message) {
 Object.assign(ACTIONS, {
   'sync-login': async function () {
     if (!Sync || syncLoginBusy) return;
-    const email = document.getElementById('sync-email');
     const pw = document.getElementById('sync-password');
-    if (!email || !pw) return;
+    if (!pw) return;
     const showError = function (msg) {
       const box = document.getElementById('sync-error');
       if (box) {
@@ -256,9 +268,9 @@ Object.assign(ACTIONS, {
     }
     let r;
     try {
-      r = await Sync.signIn(email.value, pw.value);
+      r = await Sync.signIn(pw.value);
     } catch (err) {
-      r = { ok: false, error: '登入失敗，請再試一次。' };
+      r = { ok: false, error: '登入失敗，請稍後再試' };
     } finally {
       syncLoginBusy = false;
     }
@@ -268,11 +280,15 @@ Object.assign(ACTIONS, {
         b.disabled = false;
         b.textContent = '登入';
       }
-      showError(r.error || '登入失敗，請再試一次。');
+      showError(r.error || '登入失敗，請稍後再試');
       return;
     }
     updateSyncUi();
     if (!r.synced) toast('已登入，但目前連不上雲端，稍後會自動同步');
+  },
+
+  'sync-pw-toggle': function () {
+    togglePassword(document.getElementById('sync-password'), document.getElementById('sync-pw-toggle'));
   },
 
   'sync-now': async function () {
@@ -286,7 +302,7 @@ Object.assign(ACTIONS, {
     const pending = Sync.status().pending;
     const ok = await ask({
       title: '登出雲端同步',
-      message: '登出後本機資料會保留，只是不再同步。' + (pending ? '\n還有 ' + pending + ' 筆變更沒上傳；下次登入時會再和雲端合併。' : ''),
+      message: '登出後本機資料會保留，只是不再同步；下次開啟 App 會再問一次密碼。' + (pending ? '\n還有 ' + pending + ' 筆變更沒上傳；下次登入時會再和雲端合併。' : ''),
       ok: '登出', danger: true
     });
     if (!ok) return;

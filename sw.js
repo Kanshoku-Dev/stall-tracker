@@ -3,7 +3,7 @@
  * 更新程式時請把 CACHE 版本號加 1，舊快取會在 activate 時刪除。
  * 只快取同網域的 GET；POST 與其他網域（Supabase 雲端同步）完全不經過這裡。
  */
-const CACHE = 'stall-tracker-v7';
+const CACHE = 'stall-tracker-v7.1';
 const ASSETS = [
   './',
   './index.html',
@@ -21,6 +21,7 @@ const ASSETS = [
   './js/products.js',
   './js/sessions.js',
   './js/settings.js',
+  './js/lock.js',
   './js/app.js',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',

@@ -21,12 +21,16 @@
  * 本機狀態（localStorage）：
  *   'stall-tracker-sync-auth-v1'  {access_token, refresh_token, expires_at, user_id}（絕不存密碼）
  *   'stall-tracker-sync-state-v1' {device, uid, seeded, cursor, items:{key:[hash,時間]}, queue:{key:時間}, limbo, bad, lastSyncAt}
+ *   'stall-tracker-unlocked-v1'   'true'：這台裝置曾經用密碼解鎖過（v7.1 全螢幕密碼鎖；登出時清掉）
+ *
+ * 密碼鎖（v7.1）什麼時候出現，看 gate()：絕不因為離線、token 換不了就把人擋在外面。
  */
 (function (root) {
   'use strict';
 
   const AUTH_KEY = 'stall-tracker-sync-auth-v1';
   const STATE_KEY = 'stall-tracker-sync-state-v1';
+  const UNLOCK_KEY = 'stall-tracker-unlocked-v1';
   const TABLE = '/rest/v1/sync_items';
   const TIMEOUT = 10000;
   const BATCH = 200;
@@ -266,16 +270,17 @@
     return { key: keyOf(raw.kind, raw.id), kind: raw.kind, id: raw.id, data: deleted ? null : d, deleted: deleted, t: t, sat: String(raw.server_updated_at || '') };
   }
 
-  function jwtEmail(token) {
-    try {
-      const part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-      const text = typeof atob === 'function' ? atob(part) : Buffer.from(part, 'base64').toString('binary');
-      const json = decodeURIComponent(text.split('').map(function (c) { return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2); }).join(''));
-      const email = JSON.parse(json).email;
-      return typeof email === 'string' ? email : '';
-    } catch (err) {
-      return '';
-    }
+  /**
+   * 開啟 App 時要不要顯示密碼鎖（v7.1）。s = {session, unlocked, online}
+   *   有登入憑證                → 'open'（離線、token 換不了都一樣，之後再同步）
+   *   沒憑證、從沒解鎖過        → 'lock'（離線時鎖畫面上有「先離線使用」）
+   *   沒憑證、解鎖過（憑證失效）→ 有網路才 'lock'；離線一律 'open'
+   */
+  function gate(s) {
+    s = s || {};
+    if (s.session) return 'open';
+    if (!s.unlocked) return 'lock';
+    return s.online ? 'lock' : 'open';
   }
 
   function fail(kind, message, status) {
@@ -314,9 +319,11 @@
     const clearTimer = opts.clearTimer || clearTimeout;
     const snapshotGap = opts.snapshotGap === undefined ? SNAPSHOT_GAP : opts.snapshotGap;
     const uid = opts.uid || function () { return now().toString(36) + Math.random().toString(36).slice(2, 9); };
+    const online = opts.online || function () { return !(typeof navigator !== 'undefined' && navigator && navigator.onLine === false); };
 
     let auth = readAuth();
     let st = readState();
+    if (enabled && auth && !isUnlocked()) markUnlocked();   // v7 就登入過的裝置：直接算解鎖過
     let epoch = 0;                // 登出／重新登入時 +1，進行到一半的同步就會放棄
     let running = null;
     let again = false;
@@ -360,6 +367,24 @@
     function readAuth() {
       const a = readJson(AUTH_KEY);
       return isObj(a) && typeof a.access_token === 'string' && typeof a.refresh_token === 'string' && a.access_token && a.refresh_token ? a : null;
+    }
+
+    function isUnlocked() {
+      try { return !!storage && storage.getItem(UNLOCK_KEY) === 'true'; } catch (err) { return false; }
+    }
+
+    function markUnlocked() {
+      try { if (storage) storage.setItem(UNLOCK_KEY, 'true'); } catch (err) { /* 存不了就下次再問一次密碼 */ }
+    }
+
+    function isOnline() {
+      try { return !!online(); } catch (err) { return true; }
+    }
+
+    /** 現在開啟 App 要不要顯示密碼鎖：'lock'｜'open'。同步沒設定時永遠 'open'。 */
+    function gateNow() {
+      if (!enabled) return 'open';
+      return gate({ session: !!auth, unlocked: isUnlocked(), online: isOnline() });
     }
 
     function freshState() {
@@ -408,7 +433,8 @@
         state: state,
         text: TEXT[state] + (state === 'offline' && pending ? '（' + pending + '）' : ''),
         signedIn: signedIn,
-        email: signedIn ? (jwtEmail(auth.access_token) || '') : '',
+        unlocked: signedIn || isUnlocked(),
+        expired: !signedIn && isUnlocked(),     // 解鎖過但登入憑證失效：下次有網路開啟時再問密碼
         pending: pending,
         lastSyncAt: signedIn ? (st.lastSyncAt || 0) : 0,
         error: signedIn ? (applyError || lastError) : ''
@@ -475,7 +501,10 @@
       });
     }
 
-    /** 換新的 access token。失敗（400/401）→ 變成未登入，但本機資料和待上傳清單都留著。 */
+    /**
+     * 換新的 access token。被拒絕（400/401/403）→ 變成未登入，但本機資料、待上傳清單、「解鎖過」的記號都留著：
+     * App 照常使用，下次「有網路」開啟時才會再顯示密碼鎖。網路錯誤／5xx 不算失效，憑證留著稍後再試。
+     */
     function refresh() {
       if (refreshing) return refreshing;
       const used = auth ? auth.refresh_token : '';
@@ -1062,21 +1091,26 @@
 
     /* ----- 登入／登出 ----- */
 
-    /** @returns {ok:true, merge, synced} 或 {ok:false, code:'credentials'|'network'|'rate'|'server', error:'中文訊息'} */
-    async function signIn(email, password) {
+    /**
+     * v7.1：只輸入密碼。帳號固定用設定檔的 ownerEmail（不顯示在畫面上，訊息裡也不會出現）。
+     * o.onAuth()：密碼確認成功的那一刻呼叫（密碼鎖立刻打開，合併在背景繼續跑）。
+     * @returns {ok:true, merge, synced} 或 {ok:false, code:'credentials'|'network'|'rate'|'server', error:'中文訊息'}
+     */
+    async function signIn(password, o) {
       if (!enabled) return { ok: false, code: 'server', error: '這個版本沒有設定雲端同步' };
-      email = String(email || '').trim();
-      if (!email || !password) return { ok: false, code: 'credentials', error: '請輸入帳號和密碼' };
+      const email = String(config.ownerEmail || '').trim();
+      if (!email) return { ok: false, code: 'server', error: '登入失敗，請稍後再試' };
+      if (!password) return { ok: false, code: 'credentials', error: '請輸入密碼' };
       let r;
       try {
         r = await http('POST', '/auth/v1/token?grant_type=password', { email: email, password: String(password) });
       } catch (err) {
-        return { ok: false, code: 'network', error: '連不上雲端：請確認這台裝置有網路，再試一次。' };
+        return { ok: false, code: 'network', error: '沒有網路' };
       }
       if (r.status !== 200 || !r.json || !r.json.access_token || !r.json.refresh_token) {
-        if (r.status === 429) return { ok: false, code: 'rate', error: '嘗試太多次了，請等一分鐘再試。' };
-        if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 422) return { ok: false, code: 'credentials', error: '帳號或密碼不正確，請再確認一次。' };
-        return { ok: false, code: 'server', error: '雲端暫時無法登入（代碼 ' + r.status + '），請稍後再試。' };
+        if (r.status === 429) return { ok: false, code: 'rate', error: '登入失敗，請稍後再試' };
+        if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 422) return { ok: false, code: 'credentials', error: '密碼錯誤' };
+        return { ok: false, code: 'server', error: '登入失敗，請稍後再試' };
       }
       epoch += 1;
       const wait = running;
@@ -1090,21 +1124,26 @@
       }
       st.uid = userId;
       persist();
+      markUnlocked();
       lastError = '';
       applyError = '';
       lastMerge = null;
       wantFull = true;
+      if (o && typeof o.onAuth === 'function') {
+        try { o.onAuth(); } catch (err) { /* 畫面出錯不影響登入 */ }
+      }
       const ok = await syncNow();
       return { ok: true, merge: lastMerge, synced: ok, error: ok ? '' : (applyError || lastError) };
     }
 
-    /** 登出：本機資料完全不動，只清掉登入憑證和同步狀態（下次登入會再合併一次）。 */
+    /** 登出：本機資料完全不動，只清掉登入憑證、同步狀態和「解鎖過」的記號（下次開啟會顯示密碼鎖；下次登入會再合併一次）。 */
     async function signOut() {
       const a = auth;
       epoch += 1;
       auth = null;
       remove(AUTH_KEY);
       remove(STATE_KEY);
+      remove(UNLOCK_KEY);
       st = freshState();
       lastError = '';
       applyError = '';
@@ -1160,6 +1199,9 @@
       syncNow: syncNow,
       status: status,
       isSignedIn: function () { return !!auth; },
+      gate: gateNow,
+      isUnlocked: isUnlocked,
+      isOnline: isOnline,
       pendingCount: pendingCount,
       lastMerge: function () { return lastMerge; },
       /** 測試用：目前的同步狀態（複本）。 */
@@ -1169,9 +1211,9 @@
   }
 
   const api = {
-    AUTH_KEY: AUTH_KEY, STATE_KEY: STATE_KEY, TEXT: TEXT, BATCH: BATCH,
+    AUTH_KEY: AUTH_KEY, STATE_KEY: STATE_KEY, UNLOCK_KEY: UNLOCK_KEY, TEXT: TEXT, BATCH: BATCH, gate: gate,
     canonical: canonical, hash: hash, itemize: itemize, rebuild: rebuild, fixLiveEvents: fixLiveEvents, union: union,
-    normRow: normRow, orderStamp: orderStamp, jwtEmail: jwtEmail, create: create
+    normRow: normRow, orderStamp: orderStamp, create: create
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.StallSync = api;
